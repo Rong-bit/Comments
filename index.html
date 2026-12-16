@@ -282,7 +282,7 @@
         const LS_RESULTS = 'commentTool.results';
         const LS_ROSTER = 'commentTool.roster';
         const LIFE_COMMENT_CHAR_MIN = 30;
-        const LIFE_COMMENT_CHAR_MAX = 40;
+        const LIFE_COMMENT_CHAR_MAX = 60;
         const LIFE_COMMENT_REVISE_MAX = 2;
         const GEMINI_MODELS = [
             'gemini-3.5-flash-lite',
@@ -1276,7 +1276,7 @@
         function buildPrompt(teacherComment) {
             return '作為一位經驗豐富的教師，請根據以下導師評語「' + teacherComment + '」，生成一段精簡的生活評語。\n\n' +
                 '要求：\n' +
-                '1. 字數必須嚴格控制在30-40字之間\n' +
+                '1. 字數必須嚴格控制在' + LIFE_COMMENT_CHAR_MIN + '-' + LIFE_COMMENT_CHAR_MAX + '字之間（不含空白）\n' +
                 '2. 必須是完整的一句話\n' +
                 '3. 禁止使用制式用語\n' +
                 '4. 必須以"你"開頭\n' +
