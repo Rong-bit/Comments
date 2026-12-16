@@ -160,6 +160,12 @@
             background-color: #607d8b;
         }
 
+        a.text-button {
+            display: inline-block;
+            text-decoration: none;
+            line-height: 1.2;
+        }
+
         .list-toolbar {
             display: flex;
             justify-content: space-between;
@@ -228,7 +234,9 @@
             <div class="class-code-section">
                 <label for="fileInput">學生名冊（A 班級代碼、B 座號、C 學號、D 姓名）</label>
                 <input type="file" accept=".xlsx,.xls" id="fileInput">
+                <a class="text-button" href="./學生名冊範本.xlsx" download="學生名冊範本.xlsx">下載名冊範本</a>
             </div>
+            <p class="note">範本第一列是標題，兩位學生只是示例。下載評語紀錄時會列出整班：座號不補 0，還沒生成的評語欄留白。</p>
             <div class="class-code-section">
                 <label for="classCodeInput">班級代碼</label>
                 <input type="text" id="classCodeInput" value="308201">
@@ -267,11 +275,12 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script src="comments-data.js"></script>
+    <script src="./comments-data.js"></script>
     <script>
         const LS_API = 'commentTool.apiKey';
         const LS_CLASS = 'commentTool.classCode';
         const LS_RESULTS = 'commentTool.results';
+        const LS_ROSTER = 'commentTool.roster';
         const LIFE_COMMENT_CHAR_MIN = 30;
         const LIFE_COMMENT_CHAR_MAX = 40;
         const LIFE_COMMENT_REVISE_MAX = 2;
@@ -298,6 +307,7 @@
         let selectedStudent = null;
         let selectedTeacherComment = null;
         let commentsList = [];
+        let rosterStudents = [];
         let generating = false;
 
         document.addEventListener('DOMContentLoaded', init);
@@ -344,7 +354,15 @@
             document.getElementById('clearListBtn').addEventListener('click', clearComments);
             document.getElementById('commentsList').addEventListener('click', onListClick);
 
+            try {
+                const savedRoster = JSON.parse(localStorage.getItem(LS_ROSTER) || '[]');
+                if (Array.isArray(savedRoster) && savedRoster.length) rosterStudents = savedRoster;
+            } catch (error) {
+                rosterStudents = [];
+            }
+
             renderTeacherComments();
+            renderStudents(rosterStudents, false);
             renderList();
             updateGenerateButton();
         }
@@ -439,11 +457,13 @@
 
                 let seatNo = seatCell;
                 if (/^\d+$/.test(seatNo)) seatNo = String(parseInt(seatNo, 10)).padStart(2, '0');
+                const rowClass = classCell && classCell !== '班級代碼' ? classCell : classCode;
                 students.push({
+                    classCode: rowClass,
                     seatNo: seatNo,
                     name: nameCell,
                     studentId: idCell,
-                    label: seatNo + ' - ' + nameCell
+                    label: String(parseInt(seatNo, 10)) + ' - ' + nameCell
                 });
             });
             students.sort(function (a, b) {
@@ -452,12 +472,16 @@
             return { classCode: classCode || currentClassCode() || '308201', students: students };
         }
 
-        function renderStudents(students) {
+        function renderStudents(students, persist) {
+            rosterStudents = students || [];
+            if (persist !== false) {
+                localStorage.setItem(LS_ROSTER, JSON.stringify(rosterStudents));
+            }
             const container = document.getElementById('studentButtons');
             container.innerHTML = '';
             selectedStudent = null;
             updateGenerateButton();
-            students.forEach(function (student) {
+            rosterStudents.forEach(function (student) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'student-button';
@@ -930,29 +954,66 @@
             return text;
         }
 
+        function commentForSeat(seatNo) {
+            const key = String(parseInt(seatNo, 10));
+            return commentsList.find(function (item) {
+                return String(parseInt(item.seatNo, 10)) === key;
+            }) || null;
+        }
+
+        function seatForCsv(seatNo) {
+            return /^\d+$/.test(String(seatNo)) ? String(parseInt(seatNo, 10)) : String(seatNo || '');
+        }
+
         function downloadEvaluations() {
-            if (!commentsList.length) {
-                alert('沒有評語資料可供下載！');
+            const rows = [];
+            const seen = {};
+            rosterStudents.forEach(function (student) {
+                const key = String(parseInt(student.seatNo, 10));
+                seen[key] = true;
+                const comment = commentForSeat(student.seatNo);
+                rows.push({
+                    classCode: student.classCode || currentClassCode(),
+                    seatNo: student.seatNo,
+                    studentId: student.studentId || (comment && comment.studentId) || '',
+                    name: student.name,
+                    textComment: comment ? comment.textComment : '',
+                    level: comment ? comment.level : '',
+                    teacherComment: comment ? comment.teacherComment : ''
+                });
+            });
+            commentsList.forEach(function (comment) {
+                const key = String(parseInt(comment.seatNo, 10));
+                if (seen[key]) return;
+                rows.push({
+                    classCode: currentClassCode(),
+                    seatNo: comment.seatNo,
+                    studentId: comment.studentId || '',
+                    name: comment.name,
+                    textComment: comment.textComment,
+                    level: comment.level,
+                    teacherComment: comment.teacherComment
+                });
+            });
+            if (!rows.length) {
+                alert('請先上傳學生名冊');
                 return;
             }
-            const headers = ['班級代碼', '座號', '學號', '姓名', '文字描述評語', '日常生活表現', '校內外特殊表現', '導師評語'];
-            const rows = commentsList.slice().sort(function (a, b) {
+            rows.sort(function (a, b) {
                 return parseInt(a.seatNo, 10) - parseInt(b.seatNo, 10);
             });
+            const headers = ['班級代碼', '座號', '學號', '姓名', '文字描述評語', '日常生活表現', '校內外特殊表現', '導師評語'];
             const lines = [headers.join(',')];
-            rows.forEach(function (comment) {
-                const seat = /^\d+$/.test(comment.seatNo)
-                    ? String(parseInt(comment.seatNo, 10)).padStart(2, '0')
-                    : comment.seatNo;
+            rows.forEach(function (row) {
                 lines.push([
-                    currentClassCode(),
-                    seat,
-                    comment.studentId,
-                    comment.name,
-                    comment.textComment,
-                    comment.level,
+                    row.classCode,
+                    seatForCsv(row.seatNo),
+                    row.studentId,
+                    row.name,
+                    row.textComment,
+                    row.level,
                     '',
-                    comment.teacherComment
+                    row.teacherComment
                 ].map(csvField).join(','));
             });
 
