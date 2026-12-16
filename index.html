@@ -1144,6 +1144,14 @@
                 .trim();
         }
 
+        function isNoteLine(line) {
+            return /^(註|說明|字數|備註|note)([\s:：]|$)/i.test(line);
+        }
+
+        function sentenceClosed(text) {
+            return /[。！？]$/.test(text);
+        }
+
         function normalizeLifeComment(raw) {
             const lines = String(raw == null ? '' : raw)
                 .replace(/^\uFEFF/, '')
@@ -1152,12 +1160,11 @@
                 .filter(Boolean);
             if (!lines.length) return '';
             let body = stripCommentWrappers(lines[0]);
-            if (body.replace(/\s/g, '').length < LIFE_COMMENT_CHAR_MIN) {
-                for (let i = 1; i < lines.length; i++) {
-                    if (/^(註|說明|字數|備註|note)([\s:：]|$)/i.test(lines[i])) break;
-                    body = stripCommentWrappers(body + lines[i]);
-                    if (body.replace(/\s/g, '').length >= LIFE_COMMENT_CHAR_MIN) break;
-                }
+            for (let i = 1; i < lines.length; i++) {
+                if (isNoteLine(lines[i])) break;
+                const count = body.replace(/\s/g, '').length;
+                if (sentenceClosed(body) && count >= LIFE_COMMENT_CHAR_MIN) break;
+                body = stripCommentWrappers(body + lines[i]);
             }
             return stripCommentWrappers(body);
         }
@@ -1170,6 +1177,7 @@
             }
             if (body.indexOf('你') !== 0) return '沒有以「你」開頭';
             if (/[…⋯]$|\.\.\.$/.test(body)) return '結尾使用了省略號';
+            if (!sentenceClosed(body)) return '句子沒有說完，需以句號收尾';
             return '';
         }
 
@@ -1181,13 +1189,13 @@
             const parts = result && result.candidates && result.candidates[0] &&
                 result.candidates[0].content && result.candidates[0].content.parts;
             if (!parts) return null;
+            let text = '';
             for (let i = 0; i < parts.length; i++) {
-                if (parts[i] && parts[i].thought) continue;
-                if (parts[i] && parts[i].text && String(parts[i].text).trim()) {
-                    return String(parts[i].text).trim();
-                }
+                if (!parts[i] || parts[i].thought) continue;
+                if (parts[i].text) text += String(parts[i].text);
             }
-            return null;
+            text = text.trim();
+            return text || null;
         }
 
         async function callGemini(apiKey, modelId, requestBody) {
@@ -1273,7 +1281,7 @@
                 '3. 禁止使用制式用語\n' +
                 '4. 必須以"你"開頭\n' +
                 '5. 必須包含具體表現和鼓勵\n' +
-                '6. 結尾必須完整（不使用省略號）';
+                '6. 必須以句號「。」收尾，不可停在詞的中間，也不使用省略號';
         }
 
         function buildRevisePrompt(teacherComment, previous, reason) {
@@ -1286,7 +1294,7 @@
                 '- 評語本文的字數（不含任何空白字元）必須落在 ' + LIFE_COMMENT_CHAR_MIN +
                 '～' + LIFE_COMMENT_CHAR_MAX + ' 字之間。\n' +
                 '- 只輸出評語本文一行：不要用引號包圍全文、不要加前綴如「評語：」、不要條列、不要任何說明。\n' +
-                '- 必須是完整的一句話，以「你」開頭，含具體表現與鼓勵，結尾完整且不用省略號。\n' +
+                '- 必須是完整的一句話，以「你」開頭，含具體表現與鼓勵，並以句號「。」收尾，不可停在詞的中間，也不用省略號。\n' +
                 '- 避免制式套話。';
         }
 
