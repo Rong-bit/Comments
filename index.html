@@ -285,9 +285,9 @@
         const LIFE_COMMENT_CHAR_MAX = 40;
         const LIFE_COMMENT_REVISE_MAX = 2;
         const GEMINI_MODELS = [
+            'gemini-3.5-flash-lite',
             'gemini-2.5-flash-lite',
-            'gemini-2.5-flash',
-            'gemini-2.0-flash'
+            'gemini-2.5-flash'
         ];
         const LEVEL_TEXT = {
             1: '亟待改進',
@@ -658,10 +658,11 @@
             for (let i = 0; i < GEMINI_MODELS.length; i++) {
                 last = await callGemini(apiKey, GEMINI_MODELS[i], requestBody);
                 const hasNext = i < GEMINI_MODELS.length - 1;
-                const notFound = last.code === 404 && last.text &&
-                    (last.text.indexOf('is not found') >= 0 ||
+                const unavailable = last.text &&
+                    (last.text.indexOf('no longer available') >= 0 ||
+                        last.text.indexOf('is not found') >= 0 ||
                         last.text.indexOf('not supported for generateContent') >= 0);
-                if (hasNext && (last.code === 429 || notFound)) continue;
+                if (hasNext && (last.code === 429 || unavailable)) continue;
                 break;
             }
             return last;

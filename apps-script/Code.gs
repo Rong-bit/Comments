@@ -24,12 +24,12 @@ const PERFORMANCE_LEVELS = {
 
 /**
  * AI 評語生成：依序嘗試（配額分模型計）。
- * 2.0 免費額度易 429，改優先 2.5；lite 官方標示較不重「思考」，延遲通常較低。
+ * 新使用者已無法呼叫 2.5 Flash Lite，改優先 3.5 Flash Lite；2.5 留作備援。
  */
 const GEMINI_GENERATE_MODELS = [
+    'gemini-3.5-flash-lite',
     'gemini-2.5-flash-lite',
-    'gemini-2.5-flash',
-    'gemini-2.0-flash'
+    'gemini-2.5-flash'
 ];
 
 /**
@@ -167,10 +167,10 @@ function callGeminiWithModelFallback_(apiKey, requestBody) {
         }
 
         const hasNextModel = mi < GEMINI_GENERATE_MODELS.length - 1;
-        const modelNotFound404 =
-            statusCode === 404 &&
+        const modelUnavailable =
             responseText &&
-            (responseText.indexOf('is not found') !== -1 ||
+            (responseText.indexOf('no longer available') !== -1 ||
+                responseText.indexOf('is not found') !== -1 ||
                 responseText.indexOf('not supported for generateContent') !== -1 ||
                 responseText.indexOf('Call ListModels') !== -1);
 
@@ -179,9 +179,9 @@ function callGeminiWithModelFallback_(apiKey, requestBody) {
             Logger.log('HTTP 429（配額或速率限制），改試備援模型…');
             continue;
         }
-        if (hasNextModel && modelNotFound404) {
+        if (hasNextModel && modelUnavailable) {
             triedFallback = true;
-            Logger.log('HTTP 404（該模型已停用或未開放），改試備援模型…');
+            Logger.log('該模型已停用或未開放，改試備援模型…');
             continue;
         }
         break;
