@@ -232,8 +232,8 @@
                 <a class="key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">如何取得授權？點此設定</a>
             </div>
             <div class="class-code-section">
-                <label for="fileInput">學生名冊（A 班級代碼、B 座號、C 學號、D 姓名）</label>
-                <input type="file" accept=".xlsx,.xls" id="fileInput">
+                <label for="fileInput">學生名冊（Excel 或 CSV，欄位裡要有座號、姓名）</label>
+                <input type="file" accept=".xlsx,.xls,.csv,.txt,text/csv" id="fileInput">
                 <a class="text-button" href="./學生名冊範本.xlsx" download="學生名冊範本.xlsx">下載名冊範本</a>
             </div>
             <p class="note">範本第一列是標題，兩位學生只是示例。下載評語紀錄時會列出整班：座號不補 0，還沒生成的評語欄留白。</p>
@@ -397,79 +397,447 @@
         }
 
         function onFileSelected(event) {
-            const file = event.target.files && event.target.files[0];
-            event.target.value = '';
+            const input = event.target;
+            const file = input.files && input.files[0];
             if (!file) return;
             if (typeof XLSX === 'undefined') {
+                input.value = '';
                 document.getElementById('status').textContent = 'Excel 解析程式庫載入失敗，請檢查網路後重新整理。';
                 return;
             }
 
             document.getElementById('status').textContent = '處理中...';
-            const reader = new FileReader();
-            reader.onload = function () {
-                try {
-                    const workbook = XLSX.read(new Uint8Array(reader.result), { type: 'array' });
-                    const sheetName = workbook.SheetNames.indexOf('工作表1') >= 0
-                        ? '工作表1'
-                        : workbook.SheetNames[0];
-                    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
-                        header: 1,
-                        raw: false,
-                        defval: ''
-                    });
-                    const parsed = parseStudentRows(rows);
-                    if (!parsed.students.length) {
-                        document.getElementById('status').textContent = '未找到學生資料';
-                        return;
-                    }
+            const readPromise = typeof file.arrayBuffer === 'function'
+                ? file.arrayBuffer()
+                : new Promise(function (resolve, reject) {
+                    const reader = new FileReader();
+                    reader.onload = function () { resolve(reader.result); };
+                    reader.onerror = function () { reject(new Error('無法讀取檔案')); };
+                    reader.readAsArrayBuffer(file);
+                });
+
+            readPromise.then(function (buffer) {
+                input.value = '';
+                const bytes = new Uint8Array(buffer);
+                if (!bytes.length) {
+                    showRosterMiss('檔案是空的');
+                    return;
+                }
+                const parsed = readRosterFromBuffer(bytes);
+                if (!parsed.students.length) {
+                    showRosterMiss('這個檔案讀不到座號和姓名');
+                    return;
+                }
+                if (parsed.classCode) {
                     document.getElementById('classCodeInput').value = parsed.classCode;
                     localStorage.setItem(LS_CLASS, parsed.classCode);
-                    renderStudents(parsed.students);
-                    document.getElementById('status').textContent =
-                        '成功載入 ' + parsed.students.length + ' 位學生的資料';
-                } catch (error) {
-                    document.getElementById('status').textContent = '處理失敗：' + (error.message || error);
                 }
-            };
-            reader.onerror = function () {
-                document.getElementById('status').textContent = '處理失敗：無法讀取檔案';
-            };
-            reader.readAsArrayBuffer(file);
+                renderStudents(parsed.students);
+                const sheetNote = parsed.sheetCount > 1 && parsed.sheetName
+                    ? '（工作表「' + parsed.sheetName + '」）'
+                    : '';
+                document.getElementById('status').textContent =
+                    '成功載入 ' + parsed.students.length + ' 位學生的資料' + sheetNote;
+            }).catch(function (error) {
+                input.value = '';
+                document.getElementById('status').textContent = '處理失敗：' + (error.message || error);
+            });
+        }
+
+        function showRosterMiss(reason) {
+            const kept = rosterStudents.length;
+            document.getElementById('status').textContent = kept
+                ? reason + '。畫面上的 ' + kept + ' 位仍是上次載入的名單，沒有被這次檔案取代。'
+                : reason + '。請用含有座號、姓名的 Excel 或 CSV。';
+        }
+
+        function normalizeDigits(value) {
+            return String(value == null ? '' : value).replace(/[０-９]/g, function (ch) {
+                return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+            });
         }
 
         function cleanCell(value) {
-            return String(value == null ? '' : value).trim().replace(/\.0+$/, '');
+            if (value == null || value instanceof Date) return '';
+            let text;
+            if (typeof value === 'number' && isFinite(value)) {
+                const rounded = Math.round(value);
+                text = Math.abs(value - rounded) < 1e-6 ? String(rounded) : String(value);
+            } else {
+                text = String(value);
+            }
+            return normalizeDigits(text).replace(/\u3000/g, ' ').replace(/\s+/g, ' ').trim().replace(/\.0+$/, '');
+        }
+
+        function foldToken(value) {
+            return cleanCell(value).replace(/\s+/g, '').toLowerCase();
+        }
+
+        function headerIndex(cells, aliases) {
+            const wanted = aliases.map(foldToken);
+            for (let i = 0; i < cells.length; i++) {
+                const token = foldToken(cells[i]);
+                if (token && wanted.indexOf(token) >= 0) return i;
+            }
+            return -1;
+        }
+
+        function looksLikeName(value) {
+            const text = cleanCell(value);
+            if (!text || text.length > 20) return false;
+            if (/座號|學號|班級|評語|表現|科別|年班/.test(text)) return false;
+            if (headerIndex([text], ['座號', '座次', '學號', '學生學號', '姓名', '學生姓名', '名字', '班級代碼', '班級', '科別', '班別']) >= 0) {
+                return false;
+            }
+            const core = text.replace(/[（）()·・.\s]/g, '');
+            if (/^[\u3400-\u9fff]{1,10}$/.test(core)) return true;
+            return /^[A-Za-z][A-Za-z .'-]{0,29}$/.test(text) && /[A-Za-z].*[A-Za-z]/.test(text);
+        }
+
+        function readRosterFromBuffer(bytes) {
+            const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            let best = { classCode: '', students: [], sheetName: '', sheetCount: 0 };
+            if (typeof XLSX !== 'undefined' && data.length) {
+                try {
+                    best = bestWorkbookStudents(data, null);
+                } catch (error) {
+                    best = { classCode: '', students: [], sheetName: '', sheetCount: 0 };
+                }
+                if (!best.students.length && data.length >= 4 &&
+                    data[0] === 0xD0 && data[1] === 0xCF && data[2] === 0x11 && data[3] === 0xE0) {
+                    let retry = null;
+                    try {
+                        retry = bestWorkbookStudents(data, { codepage: 950 });
+                    } catch (error) {
+                        retry = null;
+                    }
+                    if (retry && retry.students.length) best = retry;
+                }
+            }
+            const zipOrOle = data.length >= 2 && (
+                (data[0] === 0x50 && data[1] === 0x4B) ||
+                (data[0] === 0xD0 && data[1] === 0xCF)
+            );
+            if (!best.students.length && !zipOrOle) {
+                const text = decodeRosterText(data);
+                if (looksLikeDelimitedText(text)) {
+                    const parsed = parseStudentRows(rowsFromText(text));
+                    if (parsed.students.length) {
+                        best = {
+                            classCode: parsed.classCode,
+                            students: parsed.students,
+                            sheetName: '',
+                            sheetCount: 1
+                        };
+                    }
+                }
+            }
+            return best;
+        }
+
+        function bestWorkbookStudents(data, extraOptions) {
+            const workbook = XLSX.read(data, Object.assign({ type: 'array', cellDates: false }, extraOptions || {}));
+            let best = { classCode: '', students: [], sheetName: '', sheetCount: (workbook.SheetNames || []).length };
+            (workbook.SheetNames || []).forEach(function (name) {
+                const sheet = workbook.Sheets[name];
+                if (!sheet) return;
+                expandSheetRange(sheet);
+                const parsedRaw = parseStudentRows(sheetToRows(sheet, true));
+                const parsedText = parsedRaw.students.length
+                    ? parsedRaw
+                    : parseStudentRows(sheetToRows(sheet, false));
+                const parsed = parsedText.students.length >= parsedRaw.students.length ? parsedText : parsedRaw;
+                if (parsed.students.length > best.students.length) {
+                    best = {
+                        classCode: parsed.classCode,
+                        students: parsed.students,
+                        sheetName: name,
+                        sheetCount: workbook.SheetNames.length
+                    };
+                }
+            });
+            return best;
+        }
+
+        function sheetToRows(sheet, raw) {
+            return XLSX.utils.sheet_to_json(sheet, {
+                header: 1,
+                raw: raw,
+                defval: '',
+                blankrows: false
+            });
+        }
+
+        function expandSheetRange(sheet) {
+            let maxR = 0;
+            let maxC = 0;
+            let hasCell = false;
+            Object.keys(sheet).forEach(function (key) {
+                if (key.charAt(0) === '!') return;
+                let addr;
+                try {
+                    addr = XLSX.utils.decode_cell(key);
+                } catch (error) {
+                    return;
+                }
+                if (addr.r > 5000 || addr.c > 40) return;
+                hasCell = true;
+                if (addr.r > maxR) maxR = addr.r;
+                if (addr.c > maxC) maxC = addr.c;
+            });
+            if (hasCell) {
+                sheet['!ref'] = XLSX.utils.encode_range({
+                    s: { r: 0, c: 0 },
+                    e: { r: maxR, c: maxC }
+                });
+            }
+        }
+
+        function decodeRosterText(bytes) {
+            const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(bytes).replace(/^\uFEFF/, '');
+            let big5 = '';
+            try {
+                big5 = new TextDecoder('big5').decode(bytes).replace(/^\uFEFF/, '');
+            } catch (error) {
+                big5 = '';
+            }
+            if (/座號|姓名|學號/.test(utf8)) return utf8;
+            if (big5 && /座號|姓名|學號/.test(big5)) return big5;
+            const broken = (utf8.match(/\uFFFD/g) || []).length;
+            return big5 && broken > 2 ? big5 : utf8;
+        }
+
+        function looksLikeDelimitedText(text) {
+            const sample = String(text || '').slice(0, 4000);
+            if (/<table[\s>]|<tr[\s>]/i.test(sample)) return true;
+            return sample.split(/\r?\n/).slice(0, 8).some(function (line) {
+                return (line.indexOf('\t') >= 0 || line.indexOf(',') >= 0) && /座號|姓名|學號/.test(line);
+            });
+        }
+
+        function rowsFromText(text) {
+            if (/<tr[\s>]/i.test(text)) return rowsFromHtml(text);
+            return parseDelimited(text);
+        }
+
+        function rowsFromHtml(text) {
+            const rows = [];
+            const trList = text.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+            trList.forEach(function (tr) {
+                const cells = [];
+                const tdList = tr.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi) || [];
+                tdList.forEach(function (td) {
+                    cells.push(td
+                        .replace(/<[^>]+>/g, ' ')
+                        .replace(/&nbsp;/gi, ' ')
+                        .replace(/&amp;/gi, '&')
+                        .replace(/&lt;/gi, '<')
+                        .replace(/&gt;/gi, '>'));
+                });
+                if (cells.length) rows.push(cells);
+            });
+            return rows;
+        }
+
+        function parseDelimited(text) {
+            const source = String(text || '').replace(/^\uFEFF/, '');
+            const firstLine = source.split(/\r?\n/).find(function (line) { return line.trim(); }) || '';
+            const tabs = (firstLine.match(/\t/g) || []).length;
+            const commas = (firstLine.match(/,/g) || []).length;
+            const delim = tabs > commas ? '\t' : ',';
+            const rows = [];
+            let row = [];
+            let cell = '';
+            let inQuotes = false;
+            for (let i = 0; i < source.length; i++) {
+                const ch = source.charAt(i);
+                if (inQuotes) {
+                    if (ch === '"') {
+                        if (source.charAt(i + 1) === '"') {
+                            cell += '"';
+                            i += 1;
+                        } else {
+                            inQuotes = false;
+                        }
+                    } else {
+                        cell += ch;
+                    }
+                } else if (ch === '"') {
+                    inQuotes = true;
+                } else if (ch === delim) {
+                    row.push(cell);
+                    cell = '';
+                } else if (ch === '\n') {
+                    row.push(cell);
+                    rows.push(row);
+                    row = [];
+                    cell = '';
+                } else if (ch !== '\r') {
+                    cell += ch;
+                }
+            }
+            if (cell || row.length) {
+                row.push(cell);
+                rows.push(row);
+            }
+            return rows;
         }
 
         function parseStudentRows(rows) {
+            const expanded = expandDelimitedRows(rows);
+            const mapped = parseWithHeader(expanded);
+            if (mapped.students.length) return mapped;
+            return parseWithHeuristic(expanded);
+        }
+
+        function rawText(value) {
+            if (value == null || value instanceof Date) return '';
+            return String(value).trim();
+        }
+
+        function expandDelimitedRows(rows) {
+            const out = [];
+            (rows || []).forEach(function (row) {
+                const cells = Array.isArray(row) ? row.slice() : [row];
+                const values = cells.map(rawText).filter(Boolean);
+                if (values.length === 1 && /[\t,]/.test(values[0]) && /[\u3400-\u9fff]|\d/.test(values[0])) {
+                    parseDelimited(values[0]).forEach(function (parsed) {
+                        if (parsed.some(function (item) { return cleanCell(item); })) out.push(parsed);
+                    });
+                    return;
+                }
+                out.push(cells);
+            });
+            return out;
+        }
+
+        function findHeader(rows) {
+            const limit = Math.min(rows.length, 40);
+            for (let r = 0; r < limit; r++) {
+                const cells = rows[r] || [];
+                const seat = headerIndex(cells, ['座號', '座次', '學生座號']);
+                const name = headerIndex(cells, ['姓名', '學生姓名', '名字', '學生名稱']);
+                if (seat >= 0 && name >= 0 && seat !== name) {
+                    return {
+                        row: r,
+                        seat: seat,
+                        name: name,
+                        id: headerIndex(cells, ['學號', '學生學號']),
+                        classCode: headerIndex(cells, ['班級代碼', '班級', '科別', '班別', '年班', '班級名稱'])
+                    };
+                }
+            }
+            return null;
+        }
+
+        function cellAt(cells, index) {
+            if (index < 0 || !cells || index >= cells.length) return '';
+            return cells[index];
+        }
+
+        function buildStudent(classCell, seatCell, idCell, nameCell, fallbackClass) {
+            const name = cleanCell(nameCell);
+            let seat = cleanCell(seatCell);
+            const studentId = cleanCell(idCell);
+            const classCode = cleanCell(classCell);
+            if (!seat || !name) return null;
+            if (headerIndex([seat], ['座號', '座次', '學生座號', '學號', '姓名', '名字', '#']) >= 0) return null;
+            if (headerIndex([name], ['姓名', '學生姓名', '名字', '座號', '學號']) >= 0) return null;
+            if (/^\d+$/.test(seat)) {
+                const seatNum = parseInt(seat, 10);
+                if (seatNum < 1 || seatNum > 300) return null;
+                seat = String(seatNum).padStart(2, '0');
+            }
+            const usableClass = classCode && headerIndex([classCode], ['班級代碼', '班級', '科別', '班別', '年班']) < 0
+                ? classCode
+                : (fallbackClass || '');
+            const usableId = /^\d{4,12}$/.test(studentId) ? studentId : '';
+            return {
+                classCode: usableClass,
+                seatNo: seat,
+                name: name,
+                studentId: usableId,
+                label: (/^\d+$/.test(seat) ? String(parseInt(seat, 10)) : seat) + ' - ' + name
+            };
+        }
+
+        function parseWithHeader(rows) {
+            const header = findHeader(rows);
+            if (!header) return { classCode: '', students: [] };
             const students = [];
             let classCode = '';
-            rows.forEach(function (row) {
-                const classCell = cleanCell(row[0]);
-                const seatCell = cleanCell(row[1]);
-                const idCell = cleanCell(row[2]);
-                const nameCell = cleanCell(row[3]);
-                if (!seatCell && !nameCell) return;
-                if (seatCell === '座號' || nameCell === '姓名' || seatCell === '#') return;
-                if (!seatCell || !nameCell) return;
-                if (!classCode && classCell && classCell !== '班級代碼') classCode = classCell;
+            for (let r = header.row + 1; r < rows.length; r++) {
+                const cells = rows[r] || [];
+                const student = buildStudent(
+                    cellAt(cells, header.classCode),
+                    cellAt(cells, header.seat),
+                    cellAt(cells, header.id),
+                    cellAt(cells, header.name),
+                    classCode
+                );
+                if (!student) continue;
+                if (!classCode && student.classCode) classCode = student.classCode;
+                if (!student.classCode) student.classCode = classCode;
+                students.push(student);
+            }
+            return finishStudents(students, classCode);
+        }
 
-                let seatNo = seatCell;
-                if (/^\d+$/.test(seatNo)) seatNo = String(parseInt(seatNo, 10)).padStart(2, '0');
-                const rowClass = classCell && classCell !== '班級代碼' ? classCell : classCode;
-                students.push({
-                    classCode: rowClass,
-                    seatNo: seatNo,
-                    name: nameCell,
-                    studentId: idCell,
-                    label: String(parseInt(seatNo, 10)) + ' - ' + nameCell
-                });
+        function parseWithHeuristic(rows) {
+            const students = [];
+            let classCode = '';
+            rows.forEach(function (cells) {
+                const student = heuristicStudent(cells, classCode);
+                if (!student) return;
+                if (!classCode && student.classCode) classCode = student.classCode;
+                if (!student.classCode) student.classCode = classCode;
+                students.push(student);
             });
+            return finishStudents(students, classCode);
+        }
+
+        function heuristicStudent(cells, fallbackClass) {
+            let seat = '';
+            let name = '';
+            const digitRuns = [];
+            (cells || []).forEach(function (cell) {
+                const text = cleanCell(cell);
+                if (!text) return;
+                if (/^\d{1,3}$/.test(text)) {
+                    const seatNum = parseInt(text, 10);
+                    if (!seat && seatNum >= 1 && seatNum <= 300) seat = text;
+                    return;
+                }
+                if (/^\d{4,12}$/.test(text)) {
+                    digitRuns.push(text);
+                    return;
+                }
+                if (!name && looksLikeName(text)) name = text;
+            });
+            digitRuns.sort(function (a, b) { return b.length - a.length; });
+            let studentId = '';
+            let classCode = '';
+            if (digitRuns.length === 1 && digitRuns[0].length <= 6) {
+                classCode = digitRuns[0];
+            } else if (digitRuns.length) {
+                studentId = digitRuns[0];
+                if (digitRuns.length > 1) classCode = digitRuns[digitRuns.length - 1];
+            }
+            return buildStudent(classCode || fallbackClass, seat, studentId, name, fallbackClass);
+        }
+
+        function finishStudents(students, classCode) {
             students.sort(function (a, b) {
-                return parseInt(a.seatNo, 10) - parseInt(b.seatNo, 10);
+                const left = parseInt(a.seatNo, 10);
+                const right = parseInt(b.seatNo, 10);
+                const leftMissing = isNaN(left);
+                const rightMissing = isNaN(right);
+                if (leftMissing && rightMissing) return String(a.seatNo).localeCompare(String(b.seatNo), 'zh-Hant');
+                if (leftMissing) return 1;
+                if (rightMissing) return -1;
+                return left - right;
             });
-            return { classCode: classCode || currentClassCode() || '308201', students: students };
+            return { classCode: classCode || '', students: students };
         }
 
         function renderStudents(students, persist) {
@@ -481,6 +849,13 @@
             container.innerHTML = '';
             selectedStudent = null;
             updateGenerateButton();
+            if (!rosterStudents.length) {
+                const hint = document.createElement('p');
+                hint.className = 'empty-hint';
+                hint.textContent = '請上傳含有座號和姓名的名冊。';
+                container.appendChild(hint);
+                return;
+            }
             rosterStudents.forEach(function (student) {
                 const button = document.createElement('button');
                 button.type = 'button';
