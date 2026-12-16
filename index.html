@@ -309,16 +309,19 @@
         let commentsList = [];
         let rosterStudents = [];
         let generating = false;
+        let rosterReadSeq = 0;
 
         document.addEventListener('DOMContentLoaded', init);
 
-        function init() {
-            if (typeof COMMENT_OPTIONS === 'undefined' || !Array.isArray(COMMENT_OPTIONS)) {
-                document.getElementById('teacherComments').innerHTML =
-                    '<p style="color:red;">無法載入評語選項</p>';
+        function storageSet(key, value) {
+            try {
+                localStorage.setItem(key, value);
+            } catch (error) {
                 return;
             }
+        }
 
+        function init() {
             const apiInput = document.getElementById('apiKeyInput');
             const savedKey = localStorage.getItem(LS_API) || '';
             if (savedKey) {
@@ -329,7 +332,9 @@
             const classInput = document.getElementById('classCodeInput');
             classInput.value = localStorage.getItem(LS_CLASS) || '308201';
             classInput.addEventListener('input', function () {
-                localStorage.setItem(LS_CLASS, currentClassCode());
+                const value = classInput.value.trim();
+                storageSet(LS_CLASS, value);
+                applyClassCodeToRoster(value);
             });
 
             try {
@@ -356,15 +361,28 @@
 
             try {
                 const savedRoster = JSON.parse(localStorage.getItem(LS_ROSTER) || '[]');
-                if (Array.isArray(savedRoster) && savedRoster.length) rosterStudents = savedRoster;
+                if (Array.isArray(savedRoster)) {
+                    rosterStudents = savedRoster.map(normalizeStoredStudent).filter(Boolean);
+                }
             } catch (error) {
                 rosterStudents = [];
             }
 
-            renderTeacherComments();
+            if (typeof COMMENT_OPTIONS === 'undefined' || !Array.isArray(COMMENT_OPTIONS)) {
+                document.getElementById('teacherComments').innerHTML =
+                    '<p style="color:red;">無法載入評語選項</p>';
+            } else {
+                renderTeacherComments();
+            }
+            syncClassInputFromRoster();
             renderStudents(rosterStudents, false);
+            const removed = rosterStudents.length ? reconcileComments(rosterStudents) : 0;
             renderList();
             updateGenerateButton();
+            if (removed) {
+                document.getElementById('status').textContent =
+                    '有 ' + removed + ' 筆舊評語與目前名冊的座號或姓名不符，已從列表移除。';
+            }
         }
 
         function markKeySaved(saved) {
@@ -386,7 +404,7 @@
                 alert('請輸入有效的 API Key');
                 return false;
             }
-            localStorage.setItem(LS_API, apiKey);
+            storageSet(LS_API, apiKey);
             markKeySaved(true);
             if (showAlert) alert('API Key 已儲存在這台瀏覽器');
             return true;
@@ -394,6 +412,89 @@
 
         function currentClassCode() {
             return document.getElementById('classCodeInput').value.trim() || '308201';
+        }
+
+        function distinctClassCodes(students) {
+            const codes = {};
+            (students || rosterStudents).forEach(function (student) {
+                if (student && student.classCode) codes[student.classCode] = true;
+            });
+            return Object.keys(codes);
+        }
+
+        function applyClassCodeToRoster(value) {
+            if (!value || !rosterStudents.length) return;
+            if (distinctClassCodes().length > 1) return;
+            let changed = false;
+            rosterStudents.forEach(function (student) {
+                if (student.classCode !== value) {
+                    student.classCode = value;
+                    changed = true;
+                }
+            });
+            if (changed) storageSet(LS_ROSTER, JSON.stringify(rosterStudents));
+        }
+
+        function syncClassInputFromRoster() {
+            const codes = distinctClassCodes();
+            if (codes.length !== 1) return;
+            const input = document.getElementById('classCodeInput');
+            if (input.value.trim() === codes[0]) return;
+            input.value = codes[0];
+            storageSet(LS_CLASS, codes[0]);
+        }
+
+        function sameSeat(left, right) {
+            const a = parseInt(left, 10);
+            const b = parseInt(right, 10);
+            if (!isNaN(a) && !isNaN(b)) return a === b;
+            return String(left || '') === String(right || '');
+        }
+
+        function commentName(comment) {
+            return cleanCell(comment && comment.name) ||
+                cleanCell(String((comment && comment.student) || '').replace(/^\d+\s*-\s*/, ''));
+        }
+
+        function samePerson(student, comment) {
+            if (!sameSeat(student.seatNo, comment.seatNo)) return false;
+            const idA = cleanCell(student.studentId);
+            const idB = cleanCell(comment.studentId);
+            if (idA && idB) return idA === idB;
+            const nameA = cleanCell(student.name);
+            const nameB = commentName(comment);
+            if (nameA && nameB) return nameA === nameB;
+            return true;
+        }
+
+        function reconcileComments(students) {
+            const before = commentsList.length;
+            commentsList = commentsList.filter(function (comment) {
+                return students.some(function (student) { return samePerson(student, comment); });
+            });
+            const removed = before - commentsList.length;
+            if (removed) storageSet(LS_RESULTS, JSON.stringify(commentsList));
+            return removed;
+        }
+
+        function normalizeStoredStudent(student) {
+            if (!student || typeof student !== 'object') return null;
+            const name = cleanCell(student.name);
+            const seatRaw = cleanCell(student.seatNo);
+            if (!name || !seatRaw) return null;
+            let seat = seatRaw;
+            if (/^\d+$/.test(seat)) {
+                const seatNum = parseInt(seat, 10);
+                if (seatNum < 1 || seatNum > 300) return null;
+                seat = String(seatNum).padStart(2, '0');
+            }
+            return {
+                classCode: cleanCell(student.classCode),
+                seatNo: seat,
+                name: name,
+                studentId: cleanCell(student.studentId),
+                label: (/^\d+$/.test(seat) ? String(parseInt(seat, 10)) : seat) + ' - ' + name
+            };
         }
 
         function onFileSelected(event) {
@@ -407,6 +508,7 @@
             }
 
             document.getElementById('status').textContent = '處理中...';
+            const seq = ++rosterReadSeq;
             const readPromise = typeof file.arrayBuffer === 'function'
                 ? file.arrayBuffer()
                 : new Promise(function (resolve, reject) {
@@ -417,6 +519,7 @@
                 });
 
             readPromise.then(function (buffer) {
+                if (seq !== rosterReadSeq) return;
                 input.value = '';
                 const bytes = new Uint8Array(buffer);
                 if (!bytes.length) {
@@ -428,17 +531,30 @@
                     showRosterMiss('這個檔案讀不到座號和姓名');
                     return;
                 }
+                let classNote = '';
                 if (parsed.classCode) {
                     document.getElementById('classCodeInput').value = parsed.classCode;
-                    localStorage.setItem(LS_CLASS, parsed.classCode);
+                    storageSet(LS_CLASS, parsed.classCode);
+                } else {
+                    const typedClass = document.getElementById('classCodeInput').value.trim();
+                    if (typedClass) {
+                        parsed.students.forEach(function (student) {
+                            if (!student.classCode) student.classCode = typedClass;
+                        });
+                        classNote = '，班級代碼沿用 ' + typedClass;
+                    }
                 }
+                const removed = reconcileComments(parsed.students);
+                if (removed) renderList();
                 renderStudents(parsed.students);
                 const sheetNote = parsed.sheetCount > 1 && parsed.sheetName
                     ? '（工作表「' + parsed.sheetName + '」）'
                     : '';
+                const removedNote = removed ? '，已移除 ' + removed + ' 筆與新名冊不符的舊評語' : '';
                 document.getElementById('status').textContent =
-                    '成功載入 ' + parsed.students.length + ' 位學生的資料' + sheetNote;
+                    '成功載入 ' + parsed.students.length + ' 位學生的資料' + sheetNote + classNote + removedNote;
             }).catch(function (error) {
+                if (seq !== rosterReadSeq) return;
                 input.value = '';
                 document.getElementById('status').textContent = '處理失敗：' + (error.message || error);
             });
@@ -482,15 +598,26 @@
             return -1;
         }
 
+        function isKnownComment(value) {
+            if (typeof COMMENT_OPTIONS === 'undefined' || !Array.isArray(COMMENT_OPTIONS)) return false;
+            const token = foldToken(value);
+            for (let i = 0; i < COMMENT_OPTIONS.length; i++) {
+                if (foldToken(COMMENT_OPTIONS[i][0]) === token) return true;
+            }
+            return false;
+        }
+
         function looksLikeName(value) {
             const text = cleanCell(value);
             if (!text || text.length > 20) return false;
+            if (/[、，,。；;！!？?]/.test(text)) return false;
             if (/座號|學號|班級|評語|表現|科別|年班/.test(text)) return false;
+            if (isKnownComment(text)) return false;
             if (headerIndex([text], ['座號', '座次', '學號', '學生學號', '姓名', '學生姓名', '名字', '班級代碼', '班級', '科別', '班別']) >= 0) {
                 return false;
             }
             const core = text.replace(/[（）()·・.\s]/g, '');
-            if (/^[\u3400-\u9fff]{1,10}$/.test(core)) return true;
+            if (/^[\u3400-\u9fff]{2,5}$/.test(core)) return true;
             return /^[A-Za-z][A-Za-z .'-]{0,29}$/.test(text) && /[A-Za-z].*[A-Za-z]/.test(text);
         }
 
@@ -537,6 +664,7 @@
 
         function bestWorkbookStudents(data, extraOptions) {
             const workbook = XLSX.read(data, Object.assign({ type: 'array', cellDates: false }, extraOptions || {}));
+            let bestScore = 0;
             let best = { classCode: '', students: [], sheetName: '', sheetCount: (workbook.SheetNames || []).length };
             (workbook.SheetNames || []).forEach(function (name) {
                 const sheet = workbook.Sheets[name];
@@ -547,7 +675,9 @@
                     ? parsedRaw
                     : parseStudentRows(sheetToRows(sheet, false));
                 const parsed = parsedText.students.length >= parsedRaw.students.length ? parsedText : parsedRaw;
-                if (parsed.students.length > best.students.length) {
+                const score = parsed.students.length + (parsed.headerMatched ? 100000 : 0);
+                if (parsed.students.length && score > bestScore) {
+                    bestScore = score;
                     best = {
                         classCode: parsed.classCode,
                         students: parsed.students,
@@ -686,8 +816,13 @@
         function parseStudentRows(rows) {
             const expanded = expandDelimitedRows(rows);
             const mapped = parseWithHeader(expanded);
-            if (mapped.students.length) return mapped;
-            return parseWithHeuristic(expanded);
+            if (mapped.students.length) {
+                mapped.headerMatched = true;
+                return mapped;
+            }
+            const heuristic = parseWithHeuristic(expanded);
+            heuristic.headerMatched = false;
+            return heuristic;
         }
 
         function rawText(value) {
@@ -827,6 +962,17 @@
         }
 
         function finishStudents(students, classCode) {
+            const codes = {};
+            students.forEach(function (student) {
+                if (student.classCode) codes[student.classCode] = true;
+            });
+            const distinct = Object.keys(codes);
+            if (distinct.length === 1) {
+                students.forEach(function (student) {
+                    if (!student.classCode) student.classCode = distinct[0];
+                });
+                classCode = distinct[0];
+            }
             students.sort(function (a, b) {
                 const left = parseInt(a.seatNo, 10);
                 const right = parseInt(b.seatNo, 10);
@@ -843,7 +989,7 @@
         function renderStudents(students, persist) {
             rosterStudents = students || [];
             if (persist !== false) {
-                localStorage.setItem(LS_ROSTER, JSON.stringify(rosterStudents));
+                storageSet(LS_ROSTER, JSON.stringify(rosterStudents));
             }
             const container = document.getElementById('studentButtons');
             container.innerHTML = '';
@@ -945,9 +1091,18 @@
 
         function filterComments() {
             const query = document.getElementById('commentFilter').value.trim();
-            document.querySelectorAll('#teacherComments .comment-button').forEach(function (button) {
-                if (button.id === 'customCommentBtn') return;
-                button.style.display = !query || button.textContent.indexOf(query) >= 0 ? '' : 'none';
+            document.querySelectorAll('#teacherComments .comment-category').forEach(function (section) {
+                if (section.querySelector('#customCommentInput')) {
+                    section.style.display = '';
+                    return;
+                }
+                let visible = 0;
+                section.querySelectorAll('.comment-button').forEach(function (button) {
+                    const show = !query || button.textContent.indexOf(query) >= 0;
+                    button.style.display = show ? '' : 'none';
+                    if (show) visible += 1;
+                });
+                section.style.display = visible ? '' : 'none';
             });
         }
 
@@ -981,9 +1136,41 @@
             return 3;
         }
 
+        function stripCommentWrappers(text) {
+            return String(text || '')
+                .replace(/^(評語|生活評語)\s*[:：]\s*/, '')
+                .replace(/^["「『]+/, '')
+                .replace(/["」』]+$/, '')
+                .trim();
+        }
+
         function normalizeLifeComment(raw) {
-            const first = String(raw == null ? '' : raw).trim().split(/\r?\n/)[0].trim();
-            return first.replace(/^\uFEFF/, '').trim();
+            const lines = String(raw == null ? '' : raw)
+                .replace(/^\uFEFF/, '')
+                .split(/\r?\n/)
+                .map(function (line) { return line.trim(); })
+                .filter(Boolean);
+            if (!lines.length) return '';
+            let body = stripCommentWrappers(lines[0]);
+            if (body.replace(/\s/g, '').length < LIFE_COMMENT_CHAR_MIN) {
+                for (let i = 1; i < lines.length; i++) {
+                    if (/^(註|說明|字數|備註|note)([\s:：]|$)/i.test(lines[i])) break;
+                    body = stripCommentWrappers(body + lines[i]);
+                    if (body.replace(/\s/g, '').length >= LIFE_COMMENT_CHAR_MIN) break;
+                }
+            }
+            return stripCommentWrappers(body);
+        }
+
+        function lifeCommentProblem(text) {
+            const body = normalizeLifeComment(text);
+            const count = body.replace(/\s/g, '').length;
+            if (count < LIFE_COMMENT_CHAR_MIN || count > LIFE_COMMENT_CHAR_MAX) {
+                return '不含空白為 ' + count + ' 字，需落在 ' + LIFE_COMMENT_CHAR_MIN + '～' + LIFE_COMMENT_CHAR_MAX + ' 字';
+            }
+            if (body.indexOf('你') !== 0) return '沒有以「你」開頭';
+            if (/[…⋯]$|\.\.\.$/.test(body)) return '結尾使用了省略號';
+            return '';
         }
 
         function countLifeCommentChars(text) {
@@ -1016,6 +1203,10 @@
             const response = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                referrerPolicy: 'no-referrer',
+                signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+                    ? AbortSignal.timeout(60000)
+                    : undefined,
                 body: JSON.stringify(body)
             });
             const text = await response.text();
@@ -1037,7 +1228,7 @@
                     (last.text.indexOf('no longer available') >= 0 ||
                         last.text.indexOf('is not found') >= 0 ||
                         last.text.indexOf('not supported for generateContent') >= 0);
-                if (hasNext && (last.code === 429 || unavailable)) continue;
+                if (hasNext && (last.code === 429 || last.code === 500 || last.code === 502 || last.code === 503 || unavailable)) continue;
                 break;
             }
             return last;
@@ -1085,13 +1276,11 @@
                 '6. 結尾必須完整（不使用省略號）';
         }
 
-        function buildRevisePrompt(teacherComment, previous, charCount) {
+        function buildRevisePrompt(teacherComment, previous, reason) {
             const teacherOneLine = String(teacherComment).replace(/\r?\n/g, ' ').trim();
             const prevOneLine = String(previous).replace(/\r?\n/g, ' ').trim();
             return '導師對這位學生的評語是：「' + teacherOneLine + '」。\n' +
-                '你上一版生活評語如下（不含空白的字數為 ' + charCount +
-                ' 字，不符合必須落在 ' + LIFE_COMMENT_CHAR_MIN + '～' + LIFE_COMMENT_CHAR_MAX +
-                ' 字的要求）：「' + prevOneLine + '」\n' +
+                '你上一版生活評語不符合要求（' + reason + '）：「' + prevOneLine + '」\n' +
                 '請「完全重寫」新的生活評語，不要沿用上一版的句子與節奏。\n\n' +
                 '硬性規定：\n' +
                 '- 評語本文的字數（不含任何空白字元）必須落在 ' + LIFE_COMMENT_CHAR_MIN +
@@ -1134,32 +1323,28 @@
 
         async function generateLifeComment(apiKey, teacherComment) {
             let generated = await requestCommentText(apiKey, buildPrompt(teacherComment), 0.7);
-            let charCount = countLifeCommentChars(generated);
+            let problem = lifeCommentProblem(generated);
             let reviseRound = 0;
-            while (
-                (charCount < LIFE_COMMENT_CHAR_MIN || charCount > LIFE_COMMENT_CHAR_MAX) &&
-                reviseRound < LIFE_COMMENT_REVISE_MAX
-            ) {
+            while (problem && reviseRound < LIFE_COMMENT_REVISE_MAX) {
                 reviseRound += 1;
                 document.getElementById('genStatus').textContent =
-                    '字數為 ' + charCount + '，正在重寫（' + reviseRound + '/' + LIFE_COMMENT_REVISE_MAX + '）...';
+                    problem + '，正在重寫（' + reviseRound + '/' + LIFE_COMMENT_REVISE_MAX + '）...';
                 try {
                     generated = await requestCommentText(
                         apiKey,
-                        buildRevisePrompt(teacherComment, generated, charCount),
+                        buildRevisePrompt(teacherComment, generated, problem),
                         0.35
                     );
-                    charCount = countLifeCommentChars(generated);
+                    problem = lifeCommentProblem(generated);
                 } catch (error) {
                     if (error.code === 'QUOTA_EXCEEDED' || error.code === 'INVALID_API_KEY') throw error;
                     break;
                 }
             }
-            if (charCount < LIFE_COMMENT_CHAR_MIN || charCount > LIFE_COMMENT_CHAR_MAX) {
+            if (problem) {
                 const error = new Error(
-                    '本次產出字數為 ' + charCount + ' 字（不含空白），無法符合 ' +
-                    LIFE_COMMENT_CHAR_MIN + '～' + LIFE_COMMENT_CHAR_MAX +
-                    ' 字。已自動重寫 ' + LIFE_COMMENT_REVISE_MAX + ' 次仍不符，請再按一次生成，或微調導師評語後重試。'
+                    '這次的生活評語仍不符合要求：' + problem +
+                    '。已自動重寫 ' + LIFE_COMMENT_REVISE_MAX + ' 次，請再按一次生成，或微調導師評語後重試。'
                 );
                 error.code = 'LENGTH_MISMATCH';
                 throw error;
@@ -1183,7 +1368,7 @@
                 return;
             }
 
-            localStorage.setItem(LS_API, apiKey);
+            storageSet(LS_API, apiKey);
             markKeySaved(true);
             generating = true;
             updateGenerateButton();
@@ -1229,6 +1414,9 @@
 
         function explainFetchError(error) {
             const message = String((error && error.message) || error || '');
+            if (error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+                return '連線超過 60 秒，請再試一次。';
+            }
             if (/failed to fetch|networkerror|load failed/i.test(message)) {
                 return '無法連線到 Gemini。請確認網路，並用瀏覽器直接開啟這個網頁。';
             }
@@ -1246,13 +1434,12 @@
         }
 
         function addComment(comment) {
-            const seatNo = String(parseInt(comment.seatNo, 10));
             const existingIndex = commentsList.findIndex(function (item) {
-                return String(parseInt(item.seatNo, 10)) === seatNo;
+                return sameSeat(item.seatNo, comment.seatNo);
             });
             if (existingIndex >= 0) {
                 const replace = confirm(
-                    '座號 ' + comment.seatNo + ' 已有評語，是否要更新？\n' +
+                    '座號 ' + seatForCsv(comment.seatNo) + ' 已有評語，是否要更新？\n' +
                     '原評語：' + commentsList[existingIndex].textComment + '\n' +
                     '新評語：' + comment.textComment
                 );
@@ -1267,7 +1454,7 @@
         }
 
         function persistResults() {
-            localStorage.setItem(LS_RESULTS, JSON.stringify(commentsList));
+            storageSet(LS_RESULTS, JSON.stringify(commentsList));
         }
 
         function renderList() {
@@ -1276,7 +1463,10 @@
             const hint = document.getElementById('emptyHint');
             hint.hidden = commentsList.length > 0;
             const sorted = commentsList.slice().sort(function (a, b) {
-                return parseInt(a.seatNo, 10) - parseInt(b.seatNo, 10);
+                const left = parseInt(a.seatNo, 10);
+                const right = parseInt(b.seatNo, 10);
+                if (isNaN(left) || isNaN(right)) return String(a.seatNo).localeCompare(String(b.seatNo), 'zh-Hant');
+                return left - right;
             });
             sorted.forEach(function (comment) {
                 const item = document.createElement('div');
@@ -1311,7 +1501,7 @@
             const button = event.target.closest('.delete-button');
             if (!button) return;
             const seat = button.parentElement.dataset.seat;
-            commentsList = commentsList.filter(function (item) { return item.seatNo !== seat; });
+            commentsList = commentsList.filter(function (item) { return !sameSeat(item.seatNo, seat); });
             persistResults();
             renderList();
         }
@@ -1325,15 +1515,15 @@
         }
 
         function csvField(value) {
-            const text = String(value == null ? '' : value);
+            let text = String(value == null ? '' : value);
+            if (/^[=+\-@\t]/.test(text)) text = "'" + text;
             if (/[",\n\r]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
             return text;
         }
 
         function commentForSeat(seatNo) {
-            const key = String(parseInt(seatNo, 10));
             return commentsList.find(function (item) {
-                return String(parseInt(item.seatNo, 10)) === key;
+                return sameSeat(item.seatNo, seatNo);
             }) || null;
         }
 
@@ -1343,29 +1533,29 @@
 
         function downloadEvaluations() {
             const rows = [];
-            const seen = {};
             rosterStudents.forEach(function (student) {
-                const key = String(parseInt(student.seatNo, 10));
-                seen[key] = true;
+                if (rows.some(function (row) {
+                    return sameSeat(row.seatNo, student.seatNo) && row.name === student.name;
+                })) return;
                 const comment = commentForSeat(student.seatNo);
+                const matched = comment && samePerson(student, comment) ? comment : null;
                 rows.push({
                     classCode: student.classCode || currentClassCode(),
                     seatNo: student.seatNo,
-                    studentId: student.studentId || (comment && comment.studentId) || '',
+                    studentId: student.studentId || (matched && matched.studentId) || '',
                     name: student.name,
-                    textComment: comment ? comment.textComment : '',
-                    level: comment ? comment.level : '',
-                    teacherComment: comment ? comment.teacherComment : ''
+                    textComment: matched ? matched.textComment : '',
+                    level: matched ? matched.level : '',
+                    teacherComment: matched ? matched.teacherComment : ''
                 });
             });
             commentsList.forEach(function (comment) {
-                const key = String(parseInt(comment.seatNo, 10));
-                if (seen[key]) return;
+                if (rows.some(function (row) { return sameSeat(row.seatNo, comment.seatNo); })) return;
                 rows.push({
                     classCode: currentClassCode(),
                     seatNo: comment.seatNo,
                     studentId: comment.studentId || '',
-                    name: comment.name,
+                    name: commentName(comment),
                     textComment: comment.textComment,
                     level: comment.level,
                     teacherComment: comment.teacherComment
@@ -1376,7 +1566,10 @@
                 return;
             }
             rows.sort(function (a, b) {
-                return parseInt(a.seatNo, 10) - parseInt(b.seatNo, 10);
+                const left = parseInt(a.seatNo, 10);
+                const right = parseInt(b.seatNo, 10);
+                if (isNaN(left) || isNaN(right)) return String(a.seatNo).localeCompare(String(b.seatNo), 'zh-Hant');
+                return left - right;
             });
             const headers = ['班級代碼', '座號', '學號', '姓名', '文字描述評語', '日常生活表現', '校內外特殊表現', '導師評語'];
             const lines = [headers.join(',')];
@@ -1393,7 +1586,7 @@
                 ].map(csvField).join(','));
             });
 
-            const blob = new Blob(['\uFEFF' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8;' });
+            const blob = new Blob(['\uFEFF' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8;' });
             const link = document.createElement('a');
             const url = URL.createObjectURL(blob);
             const now = new Date();
@@ -1405,7 +1598,7 @@
             document.body.appendChild(link);
             link.click();
             link.remove();
-            URL.revokeObjectURL(url);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
         }
     </script>
 </body>
