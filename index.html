@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>學生評語系統</title>
+    <style>
+        body {
+            font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", Arial, sans-serif;
+            margin: 20px;
+            background-color: #f5f5f5;
+            color: #222;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .header {
+            margin-bottom: 20px;
+            padding-bottom: 20px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .note {
+            margin: 8px 0 0;
+            color: #555;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+
+        .api-key-section,
+        .class-code-section {
+            margin: 10px 0;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        #apiKeyInput,
+        #classCodeInput,
+        #commentFilter,
+        #customCommentInput {
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 14px;
+            font-family: inherit;
+        }
+
+        #apiKeyInput {
+            width: min(100%, 360px);
+        }
+
+        #apiKeyInput.saved {
+            border-color: #4CAF50;
+            background-color: #f0f8f0;
+        }
+
+        #classCodeInput {
+            width: 140px;
+        }
+
+        #commentFilter,
+        #customCommentInput {
+            flex: 1;
+            min-width: 220px;
+        }
+
+        .key-link {
+            color: #1a73e8;
+            font-size: 14px;
+        }
+
+        .comment-section {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+
+        .comment-section h3,
+        .comments-list h3 {
+            margin: 0 0 15px 0;
+            color: #333;
+            font-size: 20px;
+        }
+
+        .comment-category {
+            margin-top: 18px;
+        }
+
+        .comment-category h4 {
+            margin: 0 0 12px;
+            color: #333;
+            border-bottom: 2px solid #ddd;
+            padding-bottom: 8px;
+        }
+
+        .button-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .student-button,
+        .comment-button {
+            min-height: 40px;
+            padding: 8px 14px;
+            font-size: 1.05em;
+            font-family: inherit;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            background-color: #e0e0e0;
+            cursor: pointer;
+        }
+
+        .student-button.selected,
+        .comment-button.selected {
+            background-color: #4CAF50;
+            color: white;
+            border-color: #45a049;
+        }
+
+        .action-buttons {
+            margin: 20px 0;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .action-button,
+        .function-button,
+        .text-button {
+            padding: 10px 20px;
+            font-size: 14px;
+            font-weight: bold;
+            font-family: inherit;
+            color: white;
+            background-color: #4CAF50;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .action-button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+
+        .text-button {
+            background-color: #607d8b;
+        }
+
+        .list-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 8px;
+        }
+
+        .list-toolbar h3 {
+            margin: 0;
+        }
+
+        .comment-item {
+            position: relative;
+            padding: 20px 110px 20px 20px;
+            margin: 15px 0;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            line-height: 1.6;
+        }
+
+        .delete-button {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            width: 80px;
+            height: 40px;
+            background-color: #ff4444;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 1.05em;
+            font-family: inherit;
+        }
+
+        #status,
+        #genStatus {
+            min-height: 1.4em;
+        }
+
+        #genStatus {
+            color: #555;
+        }
+
+        .empty-hint {
+            color: #777;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h2>學生評語系統</h2>
+            <p class="note">
+                靜態版。學生名單從你選的 Excel 讀取，評語選項內建在這個網頁裡，生成結果只存在這台瀏覽器。
+                API Key 只會用來呼叫 Gemini，不會送到其他伺服器。
+            </p>
+            <div class="api-key-section">
+                <input type="text" id="apiKeyInput" placeholder="請輸入 Gemini API Key" autocomplete="off" spellcheck="false">
+                <button type="button" id="saveApiKeyBtn" class="action-button">儲存 API Key</button>
+                <button type="button" id="toggleKeyBtn" class="text-button">隱藏</button>
+                <a class="key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">如何取得授權？點此設定</a>
+            </div>
+            <div class="class-code-section">
+                <label for="fileInput">學生名冊（A 班級代碼、B 座號、C 學號、D 姓名）</label>
+                <input type="file" accept=".xlsx,.xls" id="fileInput">
+            </div>
+            <div class="class-code-section">
+                <label for="classCodeInput">班級代碼</label>
+                <input type="text" id="classCodeInput" value="308201">
+            </div>
+            <p id="status"></p>
+        </div>
+
+        <div class="comment-section">
+            <h3>選擇學生</h3>
+            <div id="studentButtons" class="button-row"></div>
+        </div>
+
+        <div class="comment-section">
+            <h3>選擇導師評語</h3>
+            <div class="class-code-section">
+                <input type="text" id="commentFilter" placeholder="輸入關鍵字篩選評語">
+            </div>
+            <div id="teacherComments"></div>
+        </div>
+
+        <div class="action-buttons">
+            <button type="button" id="generateBtn" class="action-button" disabled>生成評語</button>
+            <span id="genStatus"></span>
+        </div>
+
+        <div class="comments-list" id="commentsList">
+            <div class="list-toolbar">
+                <h3>評語結果列表</h3>
+                <div>
+                    <button type="button" id="downloadCsvBtn" class="function-button">下載評語紀錄</button>
+                    <button type="button" id="clearListBtn" class="text-button">清除列表</button>
+                </div>
+            </div>
+            <p id="emptyHint" class="empty-hint">尚未生成評語。</p>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="comments-data.js"></script>
+    <script>
+        const LS_API = 'commentTool.apiKey';
+        const LS_CLASS = 'commentTool.classCode';
+        const LS_RESULTS = 'commentTool.results';
+        const LIFE_COMMENT_CHAR_MIN = 30;
+        const LIFE_COMMENT_CHAR_MAX = 40;
+        const LIFE_COMMENT_REVISE_MAX = 2;
+        const GEMINI_MODELS = [
+            'gemini-2.5-flash-lite',
+            'gemini-2.5-flash',
+            'gemini-2.0-flash'
+        ];
+        const LEVEL_TEXT = {
+            1: '亟待改進',
+            2: '需再加強',
+            3: '表現良好',
+            4: '表現優秀',
+            5: '表現卓越'
+        };
+        const KEYWORDS = [
+            { level: 5, words: ['卓越', '傑出', '極佳'] },
+            { level: 1, words: ['懶', '懶惰', '散漫', '欠佳', '較差', '不理想', '待加強'] },
+            { level: 4, words: ['優秀', '優異', '認真積極'] },
+            { level: 2, words: ['需加強', '待改進', '不足'] },
+            { level: 3, words: ['良好', '守規', '整潔'] }
+        ];
+
+        let selectedStudent = null;
+        let selectedTeacherComment = null;
+        let commentsList = [];
+        let generating = false;
+
+        document.addEventListener('DOMContentLoaded', init);
+
+        function init() {
+            if (typeof COMMENT_OPTIONS === 'undefined' || !Array.isArray(COMMENT_OPTIONS)) {
+                document.getElementById('teacherComments').innerHTML =
+                    '<p style="color:red;">無法載入評語選項</p>';
+                return;
+            }
+
+            const apiInput = document.getElementById('apiKeyInput');
+            const savedKey = localStorage.getItem(LS_API) || '';
+            if (savedKey) {
+                apiInput.value = savedKey;
+                markKeySaved(true);
+            }
+
+            const classInput = document.getElementById('classCodeInput');
+            classInput.value = localStorage.getItem(LS_CLASS) || '308201';
+            classInput.addEventListener('input', function () {
+                localStorage.setItem(LS_CLASS, currentClassCode());
+            });
+
+            try {
+                const saved = JSON.parse(localStorage.getItem(LS_RESULTS) || '[]');
+                if (Array.isArray(saved)) commentsList = saved;
+            } catch (error) {
+                commentsList = [];
+            }
+
+            document.getElementById('saveApiKeyBtn').addEventListener('click', function () {
+                saveApiKey(true);
+            });
+            document.getElementById('toggleKeyBtn').addEventListener('click', toggleKeyVisibility);
+            apiInput.addEventListener('input', function () {
+                const saved = localStorage.getItem(LS_API) || '';
+                markKeySaved(apiInput.value.trim() === saved && saved !== '');
+            });
+            document.getElementById('fileInput').addEventListener('change', onFileSelected);
+            document.getElementById('commentFilter').addEventListener('input', filterComments);
+            document.getElementById('generateBtn').addEventListener('click', generateComments);
+            document.getElementById('downloadCsvBtn').addEventListener('click', downloadEvaluations);
+            document.getElementById('clearListBtn').addEventListener('click', clearComments);
+            document.getElementById('commentsList').addEventListener('click', onListClick);
+
+            renderTeacherComments();
+            renderList();
+            updateGenerateButton();
+        }
+
+        function markKeySaved(saved) {
+            const input = document.getElementById('apiKeyInput');
+            input.classList.toggle('saved', saved);
+            input.type = saved ? 'password' : 'text';
+            document.getElementById('toggleKeyBtn').textContent = input.type === 'password' ? '顯示' : '隱藏';
+        }
+
+        function toggleKeyVisibility() {
+            const input = document.getElementById('apiKeyInput');
+            input.type = input.type === 'password' ? 'text' : 'password';
+            document.getElementById('toggleKeyBtn').textContent = input.type === 'password' ? '顯示' : '隱藏';
+        }
+
+        function saveApiKey(showAlert) {
+            const apiKey = document.getElementById('apiKeyInput').value.trim();
+            if (!apiKey) {
+                alert('請輸入有效的 API Key');
+                return false;
+            }
+            localStorage.setItem(LS_API, apiKey);
+            markKeySaved(true);
+            if (showAlert) alert('API Key 已儲存在這台瀏覽器');
+            return true;
+        }
+
+        function currentClassCode() {
+            return document.getElementById('classCodeInput').value.trim() || '308201';
+        }
+
+        function onFileSelected(event) {
+            const file = event.target.files && event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            if (typeof XLSX === 'undefined') {
+                document.getElementById('status').textContent = 'Excel 解析程式庫載入失敗，請檢查網路後重新整理。';
+                return;
+            }
+
+            document.getElementById('status').textContent = '處理中...';
+            const reader = new FileReader();
+            reader.onload = function () {
+                try {
+                    const workbook = XLSX.read(new Uint8Array(reader.result), { type: 'array' });
+                    const sheetName = workbook.SheetNames.indexOf('工作表1') >= 0
+                        ? '工作表1'
+                        : workbook.SheetNames[0];
+                    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+                        header: 1,
+                        raw: false,
+                        defval: ''
+                    });
+                    const parsed = parseStudentRows(rows);
+                    if (!parsed.students.length) {
+                        document.getElementById('status').textContent = '未找到學生資料';
+                        return;
+                    }
+                    document.getElementById('classCodeInput').value = parsed.classCode;
+                    localStorage.setItem(LS_CLASS, parsed.classCode);
+                    renderStudents(parsed.students);
+                    document.getElementById('status').textContent =
+                        '成功載入 ' + parsed.students.length + ' 位學生的資料';
+                } catch (error) {
+                    document.getElementById('status').textContent = '處理失敗：' + (error.message || error);
+                }
+            };
+            reader.onerror = function () {
+                document.getElementById('status').textContent = '處理失敗：無法讀取檔案';
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function cleanCell(value) {
+            return String(value == null ? '' : value).trim().replace(/\.0+$/, '');
+        }
+
+        function parseStudentRows(rows) {
+            const students = [];
+            let classCode = '';
+            rows.forEach(function (row) {
+                const classCell = cleanCell(row[0]);
+                const seatCell = cleanCell(row[1]);
+                const idCell = cleanCell(row[2]);
+                const nameCell = cleanCell(row[3]);
+                if (!seatCell && !nameCell) return;
+                if (seatCell === '座號' || nameCell === '姓名' || seatCell === '#') return;
+                if (!seatCell || !nameCell) return;
+                if (!classCode && classCell && classCell !== '班級代碼') classCode = classCell;
+
+                let seatNo = seatCell;
+                if (/^\d+$/.test(seatNo)) seatNo = String(parseInt(seatNo, 10)).padStart(2, '0');
+                students.push({
+                    seatNo: seatNo,
+                    name: nameCell,
+                    studentId: idCell,
+                    label: seatNo + ' - ' + nameCell
+                });
+            });
+            students.sort(function (a, b) {
+                return parseInt(a.seatNo, 10) - parseInt(b.seatNo, 10);
+            });
+            return { classCode: classCode || currentClassCode() || '308201', students: students };
+        }
+
+        function renderStudents(students) {
+            const container = document.getElementById('studentButtons');
+            container.innerHTML = '';
+            selectedStudent = null;
+            updateGenerateButton();
+            students.forEach(function (student) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'student-button';
+                button.textContent = student.label;
+                button.title = student.label;
+                button.addEventListener('click', function () {
+                    selectStudent(student, button);
+                });
+                container.appendChild(button);
+            });
+        }
+
+        function selectStudent(student, button) {
+            document.querySelectorAll('.student-button.selected').forEach(function (el) {
+                el.classList.remove('selected');
+            });
+            button.classList.add('selected');
+            selectedStudent = student;
+            updateGenerateButton();
+        }
+
+        function renderTeacherComments() {
+            const container = document.getElementById('teacherComments');
+            container.innerHTML = '';
+            const groups = [
+                { title: '正面評語', items: COMMENT_OPTIONS.filter(function (item) { return item[1] >= 4; }) },
+                { title: '中性評語', items: COMMENT_OPTIONS.filter(function (item) { return item[1] === 3; }) },
+                { title: '待改進評語', items: COMMENT_OPTIONS.filter(function (item) { return item[1] < 3; }) }
+            ];
+
+            groups.forEach(function (group) {
+                const section = document.createElement('div');
+                section.className = 'comment-category';
+                const title = document.createElement('h4');
+                title.textContent = group.title;
+                const row = document.createElement('div');
+                row.className = 'button-row';
+                group.items.forEach(function (item) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'comment-button';
+                    button.textContent = item[0];
+                    button.title = item[0];
+                    button.addEventListener('click', function () {
+                        selectTeacherComment(item[0], button);
+                    });
+                    row.appendChild(button);
+                });
+                section.appendChild(title);
+                section.appendChild(row);
+                container.appendChild(section);
+            });
+
+            const custom = document.createElement('div');
+            custom.className = 'comment-category';
+            const customTitle = document.createElement('h4');
+            customTitle.textContent = '自定義評語';
+            const customRow = document.createElement('div');
+            customRow.className = 'class-code-section';
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.id = 'customCommentInput';
+            input.placeholder = '請輸入自定義評語';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'comment-button';
+            button.id = 'customCommentBtn';
+            button.textContent = '使用此評語';
+            button.addEventListener('click', function () {
+                const text = input.value.trim();
+                if (!text) {
+                    alert('請輸入評語內容');
+                    return;
+                }
+                selectTeacherComment(text, button);
+            });
+            input.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter') button.click();
+            });
+            customRow.appendChild(input);
+            customRow.appendChild(button);
+            custom.appendChild(customTitle);
+            custom.appendChild(customRow);
+            container.appendChild(custom);
+        }
+
+        function filterComments() {
+            const query = document.getElementById('commentFilter').value.trim();
+            document.querySelectorAll('#teacherComments .comment-button').forEach(function (button) {
+                if (button.id === 'customCommentBtn') return;
+                button.style.display = !query || button.textContent.indexOf(query) >= 0 ? '' : 'none';
+            });
+        }
+
+        function selectTeacherComment(comment, button) {
+            document.querySelectorAll('.comment-button.selected').forEach(function (el) {
+                el.classList.remove('selected');
+            });
+            button.classList.add('selected');
+            selectedTeacherComment = comment;
+            updateGenerateButton();
+        }
+
+        function updateGenerateButton() {
+            const button = document.getElementById('generateBtn');
+            button.disabled = generating || !selectedStudent || !selectedTeacherComment;
+        }
+
+        function resolveLevel(teacherComment) {
+            for (let i = 0; i < COMMENT_OPTIONS.length; i++) {
+                if (COMMENT_OPTIONS[i][0] === teacherComment) return COMMENT_OPTIONS[i][1];
+            }
+            for (let i = 0; i < COMMENT_OPTIONS.length; i++) {
+                if (teacherComment.indexOf(COMMENT_OPTIONS[i][0]) >= 0) return COMMENT_OPTIONS[i][1];
+            }
+            for (let i = 0; i < KEYWORDS.length; i++) {
+                const group = KEYWORDS[i];
+                for (let j = 0; j < group.words.length; j++) {
+                    if (teacherComment.indexOf(group.words[j]) >= 0) return group.level;
+                }
+            }
+            return 3;
+        }
+
+        function normalizeLifeComment(raw) {
+            const first = String(raw == null ? '' : raw).trim().split(/\r?\n/)[0].trim();
+            return first.replace(/^\uFEFF/, '').trim();
+        }
+
+        function countLifeCommentChars(text) {
+            return normalizeLifeComment(text).replace(/\s/g, '').length;
+        }
+
+        function extractCandidateText(result) {
+            const parts = result && result.candidates && result.candidates[0] &&
+                result.candidates[0].content && result.candidates[0].content.parts;
+            if (!parts) return null;
+            for (let i = 0; i < parts.length; i++) {
+                if (parts[i] && parts[i].thought) continue;
+                if (parts[i] && parts[i].text && String(parts[i].text).trim()) {
+                    return String(parts[i].text).trim();
+                }
+            }
+            return null;
+        }
+
+        async function callGemini(apiKey, modelId, requestBody) {
+            const body = JSON.parse(JSON.stringify(requestBody));
+            if (!body.generationConfig) body.generationConfig = {};
+            if (/^gemini-2\.5/.test(modelId)) {
+                body.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+            } else {
+                delete body.generationConfig.thinkingConfig;
+            }
+            const url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
+                encodeURIComponent(modelId) + ':generateContent?key=' + encodeURIComponent(apiKey);
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const text = await response.text();
+            let json = null;
+            try {
+                json = JSON.parse(text);
+            } catch (error) {
+                json = null;
+            }
+            return { code: response.status, text: text, json: json };
+        }
+
+        async function callGeminiWithFallback(apiKey, requestBody) {
+            let last = null;
+            for (let i = 0; i < GEMINI_MODELS.length; i++) {
+                last = await callGemini(apiKey, GEMINI_MODELS[i], requestBody);
+                const hasNext = i < GEMINI_MODELS.length - 1;
+                const notFound = last.code === 404 && last.text &&
+                    (last.text.indexOf('is not found') >= 0 ||
+                        last.text.indexOf('not supported for generateContent') >= 0);
+                if (hasNext && (last.code === 429 || notFound)) continue;
+                break;
+            }
+            return last;
+        }
+
+        function readApiError(payload, statusCode) {
+            const error = payload && payload.error;
+            let message = (error && error.message) || 'API 請求失敗';
+            if (statusCode === 429 || /quota|Quota exceeded/i.test(message)) {
+                let retrySec = null;
+                const match = String(message).match(/retry in ([\d.]+)s/i);
+                if (match) retrySec = parseFloat(match[1]);
+                const details = (error && error.details) || [];
+                details.forEach(function (detail) {
+                    if (retrySec == null && detail && detail.retryDelay) {
+                        const retryMatch = String(detail.retryDelay).match(/^([\d.]+)s$/);
+                        if (retryMatch) retrySec = parseFloat(retryMatch[1]);
+                    }
+                });
+                const waitHint = retrySec == null
+                    ? '請稍後再試'
+                    : (retrySec < 120
+                        ? '請等待約 ' + Math.ceil(retrySec) + ' 秒後再試'
+                        : '請等待約 ' + Math.ceil(retrySec / 60) + ' 分鐘後再試');
+                return {
+                    code: 'QUOTA_EXCEEDED',
+                    message: 'Gemini 免費層配額已用盡或觸發速率限制，' + waitHint +
+                        '，或至 Google AI Studio 為專案啟用計費。\n\nhttps://ai.google.dev/gemini-api/docs/rate-limits'
+                };
+            }
+            if (statusCode === 401 || statusCode === 403 || /API key|invalid|permission/i.test(message)) {
+                return { code: 'INVALID_API_KEY', message: 'API Key 無效或權限不足，請檢查並重新設置' };
+            }
+            return { code: 'API_REQUEST_FAILED', message: message };
+        }
+
+        function buildPrompt(teacherComment) {
+            return '作為一位經驗豐富的教師，請根據以下導師評語「' + teacherComment + '」，生成一段精簡的生活評語。\n\n' +
+                '要求：\n' +
+                '1. 字數必須嚴格控制在30-40字之間\n' +
+                '2. 必須是完整的一句話\n' +
+                '3. 禁止使用制式用語\n' +
+                '4. 必須以"你"開頭\n' +
+                '5. 必須包含具體表現和鼓勵\n' +
+                '6. 結尾必須完整（不使用省略號）';
+        }
+
+        function buildRevisePrompt(teacherComment, previous, charCount) {
+            const teacherOneLine = String(teacherComment).replace(/\r?\n/g, ' ').trim();
+            const prevOneLine = String(previous).replace(/\r?\n/g, ' ').trim();
+            return '導師對這位學生的評語是：「' + teacherOneLine + '」。\n' +
+                '你上一版生活評語如下（不含空白的字數為 ' + charCount +
+                ' 字，不符合必須落在 ' + LIFE_COMMENT_CHAR_MIN + '～' + LIFE_COMMENT_CHAR_MAX +
+                ' 字的要求）：「' + prevOneLine + '」\n' +
+                '請「完全重寫」新的生活評語，不要沿用上一版的句子與節奏。\n\n' +
+                '硬性規定：\n' +
+                '- 評語本文的字數（不含任何空白字元）必須落在 ' + LIFE_COMMENT_CHAR_MIN +
+                '～' + LIFE_COMMENT_CHAR_MAX + ' 字之間。\n' +
+                '- 只輸出評語本文一行：不要用引號包圍全文、不要加前綴如「評語：」、不要條列、不要任何說明。\n' +
+                '- 必須是完整的一句話，以「你」開頭，含具體表現與鼓勵，結尾完整且不用省略號。\n' +
+                '- 避免制式套話。';
+        }
+
+        async function requestCommentText(apiKey, prompt, temperature) {
+            const response = await callGeminiWithFallback(apiKey, {
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: {
+                    temperature: temperature,
+                    maxOutputTokens: 2048,
+                    topP: temperature < 0.5 ? 0.85 : 0.8,
+                    topK: temperature < 0.5 ? 12 : 10
+                }
+            });
+            if (!response || response.code !== 200) {
+                const failure = readApiError(response && response.json, response ? response.code : 0);
+                const error = new Error(failure.message);
+                error.code = failure.code;
+                throw error;
+            }
+            if (response.json && response.json.error) {
+                const failure = readApiError(response.json, response.code);
+                const error = new Error(failure.message);
+                error.code = failure.code;
+                throw error;
+            }
+            const raw = extractCandidateText(response.json);
+            if (!raw) {
+                const error = new Error('API 響應格式錯誤');
+                error.code = 'INVALID_RESPONSE';
+                throw error;
+            }
+            return normalizeLifeComment(raw);
+        }
+
+        async function generateLifeComment(apiKey, teacherComment) {
+            let generated = await requestCommentText(apiKey, buildPrompt(teacherComment), 0.7);
+            let charCount = countLifeCommentChars(generated);
+            let reviseRound = 0;
+            while (
+                (charCount < LIFE_COMMENT_CHAR_MIN || charCount > LIFE_COMMENT_CHAR_MAX) &&
+                reviseRound < LIFE_COMMENT_REVISE_MAX
+            ) {
+                reviseRound += 1;
+                document.getElementById('genStatus').textContent =
+                    '字數為 ' + charCount + '，正在重寫（' + reviseRound + '/' + LIFE_COMMENT_REVISE_MAX + '）...';
+                try {
+                    generated = await requestCommentText(
+                        apiKey,
+                        buildRevisePrompt(teacherComment, generated, charCount),
+                        0.35
+                    );
+                    charCount = countLifeCommentChars(generated);
+                } catch (error) {
+                    if (error.code === 'QUOTA_EXCEEDED' || error.code === 'INVALID_API_KEY') throw error;
+                    break;
+                }
+            }
+            if (charCount < LIFE_COMMENT_CHAR_MIN || charCount > LIFE_COMMENT_CHAR_MAX) {
+                const error = new Error(
+                    '本次產出字數為 ' + charCount + ' 字（不含空白），無法符合 ' +
+                    LIFE_COMMENT_CHAR_MIN + '～' + LIFE_COMMENT_CHAR_MAX +
+                    ' 字。已自動重寫 ' + LIFE_COMMENT_REVISE_MAX + ' 次仍不符，請再按一次生成，或微調導師評語後重試。'
+                );
+                error.code = 'LENGTH_MISMATCH';
+                throw error;
+            }
+            return generated;
+        }
+
+        async function generateComments() {
+            if (generating) return;
+            const apiKey = document.getElementById('apiKeyInput').value.trim();
+            if (!apiKey) {
+                alert('請先輸入 API Key');
+                return;
+            }
+            if (!selectedStudent || !selectedTeacherComment) {
+                alert('請選擇學生和導師評語');
+                return;
+            }
+            if (!/^\d+\s*-\s*.+$/.test(selectedStudent.label)) {
+                alert('評語格式錯誤，請確保包含座號和姓名');
+                return;
+            }
+
+            localStorage.setItem(LS_API, apiKey);
+            markKeySaved(true);
+            generating = true;
+            updateGenerateButton();
+            document.getElementById('genStatus').textContent = '正在生成評語...';
+
+            const student = selectedStudent;
+            const teacherComment = selectedTeacherComment;
+            try {
+                const textComment = await generateLifeComment(apiKey, teacherComment);
+                const levelNum = resolveLevel(teacherComment);
+                const added = addComment({
+                    seatNo: student.seatNo,
+                    name: student.name,
+                    studentId: student.studentId || '',
+                    student: student.label,
+                    teacherComment: teacherComment,
+                    textComment: textComment,
+                    level: LEVEL_TEXT[levelNum] || LEVEL_TEXT[3]
+                });
+                if (!added) {
+                    document.getElementById('genStatus').textContent = '';
+                    return;
+                }
+                clearSelection();
+                document.getElementById('genStatus').textContent = '已加入評語結果';
+            } catch (error) {
+                document.getElementById('genStatus').textContent = '';
+                const code = error.code || '';
+                const message = code ? error.message : explainFetchError(error);
+                if (code === 'QUOTA_EXCEEDED') {
+                    const openUsage = confirm(message + '\n\n是否要查看 API 使用情況？');
+                    if (openUsage) {
+                        window.open('https://ai.dev/usage?tab=rate-limit', '_blank', 'noopener');
+                    }
+                } else {
+                    alert('評語生成失敗：' + message);
+                }
+            } finally {
+                generating = false;
+                updateGenerateButton();
+            }
+        }
+
+        function explainFetchError(error) {
+            const message = String((error && error.message) || error || '');
+            if (/failed to fetch|networkerror|load failed/i.test(message)) {
+                return '無法連線到 Gemini。請確認網路，並用瀏覽器直接開啟這個網頁。';
+            }
+            return message || '未知錯誤';
+        }
+
+        function clearSelection() {
+            document.querySelectorAll('.selected').forEach(function (el) {
+                el.classList.remove('selected');
+            });
+            selectedStudent = null;
+            selectedTeacherComment = null;
+            const customInput = document.getElementById('customCommentInput');
+            if (customInput) customInput.value = '';
+        }
+
+        function addComment(comment) {
+            const seatNo = String(parseInt(comment.seatNo, 10));
+            const existingIndex = commentsList.findIndex(function (item) {
+                return String(parseInt(item.seatNo, 10)) === seatNo;
+            });
+            if (existingIndex >= 0) {
+                const replace = confirm(
+                    '座號 ' + comment.seatNo + ' 已有評語，是否要更新？\n' +
+                    '原評語：' + commentsList[existingIndex].textComment + '\n' +
+                    '新評語：' + comment.textComment
+                );
+                if (!replace) return false;
+                commentsList[existingIndex] = comment;
+            } else {
+                commentsList.push(comment);
+            }
+            persistResults();
+            renderList();
+            return true;
+        }
+
+        function persistResults() {
+            localStorage.setItem(LS_RESULTS, JSON.stringify(commentsList));
+        }
+
+        function renderList() {
+            const list = document.getElementById('commentsList');
+            list.querySelectorAll('.comment-item').forEach(function (el) { el.remove(); });
+            const hint = document.getElementById('emptyHint');
+            hint.hidden = commentsList.length > 0;
+            const sorted = commentsList.slice().sort(function (a, b) {
+                return parseInt(a.seatNo, 10) - parseInt(b.seatNo, 10);
+            });
+            sorted.forEach(function (comment) {
+                const item = document.createElement('div');
+                item.className = 'comment-item';
+                item.dataset.seat = comment.seatNo;
+
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'delete-button';
+                removeBtn.textContent = '刪除';
+
+                item.appendChild(removeBtn);
+                appendLine(item, '學生：', comment.student);
+                appendLine(item, '學號：', comment.studentId || '');
+                appendLine(item, '導師評語：', comment.teacherComment);
+                appendLine(item, '文字描述評語：', comment.textComment);
+                appendLine(item, '日常生活表現：', comment.level);
+                list.appendChild(item);
+            });
+        }
+
+        function appendLine(parent, label, value) {
+            const line = document.createElement('p');
+            const strong = document.createElement('strong');
+            strong.textContent = label;
+            line.appendChild(strong);
+            line.appendChild(document.createTextNode(value));
+            parent.appendChild(line);
+        }
+
+        function onListClick(event) {
+            const button = event.target.closest('.delete-button');
+            if (!button) return;
+            const seat = button.parentElement.dataset.seat;
+            commentsList = commentsList.filter(function (item) { return item.seatNo !== seat; });
+            persistResults();
+            renderList();
+        }
+
+        function clearComments() {
+            if (!commentsList.length) return;
+            if (!confirm('要清除這台瀏覽器裡的評語列表嗎？')) return;
+            commentsList = [];
+            persistResults();
+            renderList();
+        }
+
+        function csvField(value) {
+            const text = String(value == null ? '' : value);
+            if (/[",\n\r]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
+            return text;
+        }
+
+        function downloadEvaluations() {
+            if (!commentsList.length) {
+                alert('沒有評語資料可供下載！');
+                return;
+            }
+            const headers = ['班級代碼', '座號', '學號', '姓名', '文字描述評語', '日常生活表現', '校內外特殊表現', '導師評語'];
+            const rows = commentsList.slice().sort(function (a, b) {
+                return parseInt(a.seatNo, 10) - parseInt(b.seatNo, 10);
+            });
+            const lines = [headers.join(',')];
+            rows.forEach(function (comment) {
+                const seat = /^\d+$/.test(comment.seatNo)
+                    ? String(parseInt(comment.seatNo, 10)).padStart(2, '0')
+                    : comment.seatNo;
+                lines.push([
+                    currentClassCode(),
+                    seat,
+                    comment.studentId,
+                    comment.name,
+                    comment.textComment,
+                    comment.level,
+                    '',
+                    comment.teacherComment
+                ].map(csvField).join(','));
+            });
+
+            const blob = new Blob(['\uFEFF' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+            const now = new Date();
+            const stamp = now.getFullYear() +
+                String(now.getMonth() + 1).padStart(2, '0') +
+                String(now.getDate()).padStart(2, '0');
+            link.href = url;
+            link.download = '評語紀錄_' + stamp + '.csv';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+        }
+    </script>
+</body>
+</html>

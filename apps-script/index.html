@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <base target="_top">
+    <meta charset="UTF-8">
+    <title>學生評語系統</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            background-color: #f5f5f5;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .header {
+            margin-bottom: 20px;
+            padding-bottom: 20px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .api-key-section {
+            margin: 10px 0;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        
+        #apiKeyInput {
+            padding: 8px;
+            width: 300px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        
+        #apiKeyInput.saved {
+            border-color: #4CAF50;
+            background-color: #f0f8f0;
+        }
+        
+        .api-key-status {
+            font-size: 12px;
+            color: #4CAF50;
+            margin-left: 10px;
+        }
+
+        .comment-section {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+
+        .comment-section h3 {
+            margin: 0 0 15px 0;
+            color: #333;
+            font-size: 20px;
+            border-bottom: 2px solid #ddd;
+            padding-bottom: 8px;
+        }
+
+        /* 姓名按鈕 */
+        .student-button {
+            width: 120px;
+            height: 40px;
+            padding: 0;
+            margin: 8px;
+            font-size: 1.1em;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            background-color: #e0e0e0;
+            cursor: pointer;
+        }
+
+        /* 評語按鈕 */
+        .comment-button {
+            width: 160px;
+            height: 40px;
+            padding: 0;
+            margin: 8px;
+            font-size: 1.1em;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            background-color: #e0e0e0;
+            cursor: pointer;
+        }
+
+        /* 選取後的按鈕樣式 */
+        .student-button.selected,
+        .comment-button.selected {
+            background-color: #4CAF50;
+            color: white;
+            border-color: #45a049;
+        }
+
+        .action-buttons {
+            margin: 20px 0;
+            display: flex;
+            gap: 10px;
+        }
+
+        .action-button {
+            padding: 10px 20px;
+            font-size: 14px;
+            font-weight: bold;
+            color: white;
+            background-color: #cccccc;
+            border: none;
+            border-radius: 4px;
+            cursor: not-allowed;
+        }
+
+        .action-button.active {
+            background-color: #4CAF50;
+            cursor: pointer;
+        }
+
+        .comment-item {
+            position: relative;
+            padding: 20px;
+            margin: 15px 0;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+
+        .delete-button {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            width: 80px;
+            height: 40px;
+            background-color: #ff4444;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 1.1em;
+        }
+
+        .function-button {
+            font-size: 18px;
+            padding: 10px 20px;
+            margin: 10px 5px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            cursor: pointer;
+            border-radius: 4px;
+        }
+    </style>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
+</head>
+
+<body>
+    <div class="container">
+        <div class="header">
+            <h2>學生評語系統</h2>
+            <div class="api-key-section">
+                <input type="text" id="apiKeyInput" placeholder="請輸入 API Key" value="">
+                <button onclick="saveApiKey()" class="action-button">儲存 API Key</button>
+                <a href="https://makersuite.google.com/app/apikey" target="_blank" class="key-link">
+                    如何取得授權？點此設定
+                </a>
+            </div>
+            <input type="file" accept=".xlsx,.xls" id="fileInput">
+            <p id="status"></p>
+        </div>
+
+        <div class="comment-section">
+            <h3>選擇學生</h3>
+            <div id="studentButtons"></div>
+        </div>
+
+        <div class="comment-section">
+            <h3>選擇導師評語</h3>
+            <div id="teacherComments"></div>
+        </div>
+
+        <div class="action-buttons">
+            <button onclick="generateComments()" class="action-button">生成評語</button>
+        </div>
+      
+        <div class="comments-list" id="commentsList">
+            <h3>評語結果列表</h3>
+        </div>
+    </div>
+
+
+<button id="downloadCsvBtn" onclick="downloadEvaluations()" class="function-button">
+    <i class="fas fa-file-csv"></i> 下載評語紀錄
+</button>
+    <script>
+        let selectedStudent = null;
+        let selectedTeacherComment = null;
+        let commentsList = [];
+        let classCode = '308201';  // 添加班級代碼
+        // 處理文件上傳
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) {
+                alert('請選擇文件');
+                return;
+            }
+            
+            document.getElementById('status').textContent = '處理中...';
+            
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const data = new Uint8Array(e.target.result);
+                google.script.run
+                    .withSuccessHandler(handleFileSuccess)
+                    .withFailureHandler(handleFileError)
+                    .uploadFile({
+                        name: file.name,
+                        bytes: Array.from(data)
+                    });
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        function handleFileSuccess(result) {
+            if (result.success) {
+                const container = document.getElementById('studentButtons');
+                container.innerHTML = '';
+                
+                result.studentData.forEach(student => {
+                    const button = document.createElement('button');
+                    button.textContent = student;
+                    button.className = 'student-button';
+                    button.onclick = () => selectStudent(student, button);
+                    container.appendChild(button);
+                });
+                
+                document.getElementById('status').textContent = 
+                    '成功載入 ' + result.studentData.length + ' 位學生的資料';
+            } else {
+                document.getElementById('status').textContent = result.error;
+            }
+        }
+
+        function handleFileError(error) {
+            document.getElementById('status').textContent = '處理失敗：' + error;
+        }
+
+// 頁面加載完成後執行
+// 如果需要清除屬性，可以添加一個單獨的函數
+// 修改 clearProperties 函數
+function clearProperties() {
+    google.script.run
+        .withSuccessHandler(function(result) {
+            if (result.success) {
+                console.log('指令碼屬性已清除');
+                location.reload();
+            } else {
+                alert('清除失敗：' + (result.error || '未知錯誤'));
+            }
+        })
+        .withFailureHandler(function(error) {
+            console.error('清除失敗:', error);
+            alert('清除失敗：' + error);
+        })
+        .clearProperties();  // 這個方法應該在 Code.gs 中實現
+}
+// 修改 DOMContentLoaded 事件處理程序
+// 修改 DOMContentLoaded 事件處理程序
+document.addEventListener('DOMContentLoaded', function() {
+    // 獲取班級代碼
+    google.script.run
+        .withSuccessHandler(function(code) {
+            window.classCode = code || '308201';
+        })
+        .getClassCode();
+
+    // 載入已儲存的 API Key（如果有的話）
+    google.script.run
+        .withSuccessHandler(function(apiKey) {
+            if (apiKey) {
+                const apiKeyInput = document.getElementById('apiKeyInput');
+                if (apiKeyInput) {
+                    apiKeyInput.value = apiKey; // 儲存完整 key
+                    apiKeyInput.type = 'password'; // 設為密碼類型以隱藏
+                    apiKeyInput.classList.add('saved'); // 添加視覺提示
+                }
+            }
+        })
+        .withFailureHandler(function(error) {
+            console.log('讀取 API Key 失敗:', error);
+        })
+        .getApiKey();
+
+    // 載入評語選項（不需要等待 API Key）
+    loadTeacherComments();
+
+    // 在頁面載入時初始化按鈕狀態
+    updateGenerateButton();
+    updateApiKeyButton();
+});
+
+        // 監聽 API Key 輸入框的變化
+        document.getElementById('apiKeyInput').addEventListener('input', function() {
+            updateApiKeyButton();
+        });
+
+        function updateApiKeyButton() {
+            const apiKeyButton = document.querySelector('button[onclick="saveApiKey()"]');
+            if (apiKeyButton) {
+                // 只有在儲存後才變灰色，其他情況都保持綠色
+                if (!apiKeyButton.classList.contains('disabled')) {
+                    apiKeyButton.classList.add('active');
+                }
+            }
+        }
+
+        function saveApiKey() {
+            const apiKey = document.getElementById('apiKeyInput').value.trim();
+            if (!apiKey) {
+                alert('請輸入有效的 API Key');
+                return;
+            }
+
+            // 立即將按鈕變為灰色
+            const apiKeyButton = document.querySelector('button[onclick="saveApiKey()"]');
+            const apiKeyInput = document.getElementById('apiKeyInput');
+            if (apiKeyButton) {
+                apiKeyButton.classList.remove('active');
+            }
+
+            google.script.run
+                .withSuccessHandler(function(success) {
+                    if (success === true) {  // 明確檢查是否為 true
+                        alert('API Key 已成功儲存！');
+                        // 添加視覺提示
+                        if (apiKeyInput) {
+                            apiKeyInput.classList.add('saved');
+                            apiKeyInput.type = 'password'; // 設為密碼類型以隱藏
+                        }
+                        loadTeacherComments();
+                    } else {
+                        alert('儲存失敗，請稍後再試');
+                        // 儲存失敗時恢復按鈕為綠色
+                        if (apiKeyButton) {
+                            apiKeyButton.classList.add('active');
+                        }
+                        if (apiKeyInput) {
+                            apiKeyInput.classList.remove('saved');
+                        }
+                    }
+                })
+                .withFailureHandler(function(error) {
+                    console.error('儲存失敗:', error);
+                    alert('儲存 API Key 時發生錯誤，請稍後再試');
+                    // 儲存失敗時恢復按鈕為綠色
+                    if (apiKeyButton) {
+                        apiKeyButton.classList.add('active');
+                    }
+                    if (apiKeyInput) {
+                        apiKeyInput.classList.remove('saved');
+                    }
+                })
+                .setApiKey(apiKey);
+        }
+
+        function getApiKey() {
+            return document.getElementById('apiKeyInput').value.trim();
+        }
+
+        function selectStudent(student, button) {
+            document.querySelectorAll('.student-button.selected').forEach(btn => {
+                btn.classList.remove('selected');
+            });
+            button.classList.add('selected');
+            selectedStudent = student;
+            updateGenerateButton();
+        }
+
+        function selectTeacherComment(comment, button) {
+            document.querySelectorAll('.comment-button.selected').forEach(btn => {
+                btn.classList.remove('selected');
+            });
+            button.classList.add('selected');
+            selectedTeacherComment = comment;
+            updateGenerateButton();
+        }
+
+        function updateGenerateButton() {
+            const generateButton = document.querySelector('button[onclick="generateComments()"]');
+            if (generateButton) {
+                if (selectedStudent && selectedTeacherComment) {
+                    generateButton.classList.add('active');
+                } else {
+                    generateButton.classList.remove('active');
+                }
+            }
+        }
+
+function loadTeacherComments() {
+    google.script.run
+        .withSuccessHandler(function(comments) {
+            const container = document.getElementById('teacherComments');
+            container.innerHTML = '';
+            
+            // 檢查評語數據
+            if (!comments || !comments.positive || !comments.neutral || !comments.negative) {
+                container.innerHTML = '<p style="color: red;">無法載入評語選項</p>';
+                return;
+            }
+            
+            // 建立評語類別區塊
+            const createCategorySection = (title, commentsList, className) => {
+                const section = document.createElement('div');
+                section.className = 'comment-category ' + className;
+                
+                const titleElement = document.createElement('h4');
+                titleElement.textContent = title;
+                titleElement.style.color = '#333';
+                titleElement.style.borderBottom = '2px solid #ddd';
+                titleElement.style.paddingBottom = '8px';
+                titleElement.style.marginBottom = '15px';
+                section.appendChild(titleElement);
+                
+                const buttonContainer = document.createElement('div');
+                buttonContainer.style.display = 'flex';
+                buttonContainer.style.flexWrap = 'wrap';
+                buttonContainer.style.gap = '10px';
+                
+                commentsList.forEach(comment => {
+                    const button = document.createElement('button');
+                    button.textContent = comment;
+                    button.className = 'comment-button';
+                    button.onclick = () => selectTeacherComment(comment, button);
+                    buttonContainer.appendChild(button);
+                });
+                
+                section.appendChild(buttonContainer);
+                return section;
+            };
+            
+            // 添加各類別評語
+            container.appendChild(createCategorySection('正面評語', comments.positive, 'positive-comments'));
+            container.appendChild(createCategorySection('中性評語', comments.neutral, 'neutral-comments'));
+            container.appendChild(createCategorySection('待改進評語', comments.negative, 'negative-comments'));
+            
+            // 添加自定義評語輸入區域
+            const customSection = document.createElement('div');
+            customSection.className = 'comment-category custom-comments';
+            
+            const titleElement = document.createElement('h4');
+            titleElement.textContent = '自定義評語';
+            titleElement.style.color = '#333';
+            titleElement.style.borderBottom = '2px solid #ddd';
+            titleElement.style.paddingBottom = '8px';
+            titleElement.style.marginBottom = '15px';
+            customSection.appendChild(titleElement);
+            
+            const inputContainer = document.createElement('div');
+            inputContainer.style.display = 'flex';
+            inputContainer.style.gap = '10px';
+            inputContainer.style.marginBottom = '15px';
+            
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.id = 'customCommentInput';
+            input.placeholder = '請輸入自定義評語';
+            input.style.flex = '1';
+            input.style.padding = '8px';
+            input.style.border = '1px solid #ddd';
+            input.style.borderRadius = '4px';
+            
+            const button = document.createElement('button');
+            button.textContent = '使用此評語';
+            button.className = 'comment-button';
+            button.onclick = () => {
+                const customComment = input.value.trim();
+                if (customComment) {
+                    selectTeacherComment(customComment, button);
+                } else {
+                    alert('請輸入評語內容');
+                }
+            };
+            
+            inputContainer.appendChild(input);
+            inputContainer.appendChild(button);
+            customSection.appendChild(inputContainer);
+            
+            container.appendChild(customSection);
+        })
+        .withFailureHandler(function(error) {
+            const container = document.getElementById('teacherComments');
+            container.innerHTML = '<p style="color: red;">載入評語選項失敗: ' + error + '</p>';
+        })
+        .getCommentOptions();  // 使用原有的 getCommentOptions 函數
+}
+
+
+function generateComments() {
+    const apiKey = getApiKey();
+    if (!apiKey) {
+        alert('請先輸入 API Key');
+        return;
+    }
+    
+    if (!selectedStudent || !selectedTeacherComment) {
+        alert('請選擇學生和導師評語');
+        return;
+    }
+
+    // 立即將按鈕變為灰色
+    const generateButton = document.querySelector('button[onclick="generateComments()"]');
+    if (generateButton) {
+        generateButton.classList.remove('active');
+    }
+
+    // 先檢查並儲存 API Key（如果輸入框有值但可能未儲存）
+    google.script.run
+        .withSuccessHandler(function(saved) {
+            if (saved === true) {
+                // API Key 已儲存，繼續生成評語
+                generateAIComment();
+            } else {
+                // 儲存失敗，提示用戶
+                alert('API Key 儲存失敗，請稍後再試');
+                if (generateButton) {
+                    generateButton.classList.add('active');
+                }
+            }
+        })
+        .withFailureHandler(function(error) {
+            console.error('儲存 API Key 失敗:', error);
+            // 即使儲存失敗，也嘗試生成評語（可能已經儲存過了）
+            generateAIComment();
+        })
+        .setApiKey(apiKey);
+}
+
+function generateAIComment() {
+    const generateButton = document.querySelector('button[onclick="generateComments()"]');
+    
+    google.script.run
+        .withSuccessHandler(function(result) {
+            console.log('AI 評語生成結果:', result);
+            
+            // 檢查是否成功
+            if (result.success === false) {
+                // 處理配額超限錯誤
+                if (result.error === 'QUOTA_EXCEEDED') {
+                    let message = result.textComment || 'API 配額已用盡';
+                    if (result.retryAfter) {
+                        const retryMinutes = Math.ceil(result.retryAfter / 60);
+                        message += `\n\n建議等待約 ${retryMinutes} 分鐘後再試，或考慮升級 API 計劃。`;
+                    }
+                    // 使用 confirm 對話框，提供更多選項
+                    const userChoice = confirm(message + '\n\n是否要查看 API 使用情況？');
+                    if (userChoice) {
+                        window.open('https://ai.dev/usage?tab=rate-limit', '_blank');
+                    }
+                } else {
+                    // 其他錯誤，直接顯示訊息
+                    alert(result.textComment || '評語生成失敗');
+                }
+                
+                if (generateButton) {
+                    generateButton.classList.add('active');
+                }
+                return;
+            }
+            
+            // result.level 已經是數字，直接使用即可
+            const levelText = getLevelText(result.level);
+            
+            addCommentToList({
+                student: selectedStudent,
+                teacherComment: selectedTeacherComment,
+                textComment: result.textComment,
+                level: levelText
+            });
+            
+            document.querySelectorAll('.selected').forEach(el => {
+                el.classList.remove('selected');
+            });
+            selectedStudent = null;
+            selectedTeacherComment = null;
+            
+            // 清空自定義評語輸入框
+            const customInput = document.getElementById('customCommentInput');
+            if (customInput) {
+                customInput.value = '';
+            }
+            
+            // 恢復按鈕狀態
+            if (generateButton) {
+                generateButton.classList.add('active');
+            }
+        })
+        .withFailureHandler(function(error) {
+            console.error('生成評語失敗:', error);
+            alert('評語生成失敗：' + (error.message || error));
+            if (generateButton) {
+                generateButton.classList.add('active');
+            }
+        })
+        .generateAIComments(selectedTeacherComment);
+}
+
+// 新增等級轉換函數
+function getLevelText(level) {
+    console.log('轉換等級:', level, typeof level);
+    const levelMap = {
+        1: '亟待改進',
+        2: '需再加強',
+        3: '表現良好',
+        4: '表現優秀',
+        5: '表現卓越'
+    };
+    
+    const result = levelMap[level] || '表現良好';
+    console.log('轉換結果:', result);
+    return result;
+}
+function addCommentToList(comment) {
+    if (!comment.student || !comment.student.match(/^\d+\s*-\s*.+$/)) {
+        alert('評語格式錯誤，請確保包含座號和姓名');
+        return;
+    }
+    
+    const seatNo = comment.student.match(/^(\d+)/)[1];
+    // 將座號轉換為兩位數格式（例如：1 -> 01）
+    const paddedSeatNo = String(seatNo).padStart(2, '0');
+    
+    // 從 Google Sheet 讀取學號，使用補零後的座號
+    google.script.run
+        .withSuccessHandler(function(studentData) {
+            if (studentData && studentData.studentId) {
+                // 更新 comment 物件加入學號
+                comment.studentId = studentData.studentId;
+                
+                // 繼續處理評語添加
+                processCommentAdd(comment, seatNo);
+            } else {
+                console.warn('找不到學號資料，座號:', paddedSeatNo);
+                processCommentAdd(comment, seatNo);
+            }
+        })
+        .withFailureHandler(function(error) {
+            console.error('讀取學號失敗:', error);
+            processCommentAdd(comment, seatNo);
+        })
+        .getStudentById(paddedSeatNo);  // 使用補零後的座號
+}
+
+function processCommentAdd(comment, seatNo) {
+    const existingIndex = commentsList.findIndex(c => {
+        const match = c.student.match(/^(\d+)/);
+        return match && match[1] === seatNo;
+    });
+    
+    if (existingIndex !== -1) {
+        const confirmUpdate = confirm(
+            `座號 ${seatNo} 已有評語，是否要更新？\n` +
+            `原評語：${commentsList[existingIndex].textComment}\n` +
+            `新評語：${comment.textComment}`
+        );
+        
+        if (!confirmUpdate) {
+            return;
+        }
+        
+        const oldDiv = document.getElementById(`comment-${seatNo}`);
+        if (oldDiv) {
+            oldDiv.remove();
+        }
+        
+        commentsList[existingIndex] = comment;
+    } else {
+        commentsList.push(comment);
+    }
+    
+    const commentDiv = document.createElement('div');
+    commentDiv.className = 'comment-item';
+    commentDiv.id = `comment-${seatNo}`;
+    
+    commentDiv.innerHTML = `
+        <button class="delete-button" onclick="deleteComment(this)">刪除</button>
+        <p><strong>學生：</strong>${comment.student}</p>
+        <p><strong>學號：</strong>${comment.studentId || ''}</p>
+        <p><strong>導師評語：</strong>${comment.teacherComment}</p>
+        <p><strong>文字描述評語：</strong>${comment.textComment}</p>
+        <p><strong>日常生活表現：</strong>${comment.level}</p>
+    `;
+    
+    document.getElementById('commentsList').appendChild(commentDiv);
+    sortCommentsList();
+}
+
+        function sortCommentsList() {
+            const commentsListDiv = document.getElementById('commentsList');
+            const comments = Array.from(commentsListDiv.children).filter(el => el.className === 'comment-item');
+            
+            comments.sort((a, b) => {
+                const aNo = parseInt(a.id.split('-')[1]);
+                const bNo = parseInt(b.id.split('-')[1]);
+                return aNo - bNo;
+            });
+            
+            const title = commentsListDiv.querySelector('h3');
+            commentsListDiv.innerHTML = '';
+            commentsListDiv.appendChild(title);
+            comments.forEach(comment => commentsListDiv.appendChild(comment));
+        }
+
+        function deleteComment(button) {
+            const commentDiv = button.parentElement;
+            const seatNo = commentDiv.id.split('-')[1];
+            
+            commentsList = commentsList.filter(c => {
+                const match = c.student.match(/^(\d+)/);
+                return match && match[1] !== seatNo;
+            });
+            
+            commentDiv.remove();
+        }
+
+function downloadEvaluations() {
+    const commentElements = document.querySelectorAll('.comment-item');
+    if (commentElements.length === 0) {
+        alert('沒有評語資料可供下載！');
+        return;
+    }
+
+    try {
+        // 準備 CSV 內容
+        const headers = ['班級代碼', '座號', '學號', '姓名', '文字描述評語', '日常生活表現', '校內外特殊表現', '導師評語'];
+        let csvContent = headers.join(',') + '\n';
+
+        // 收集並處理評語資料
+        const comments = Array.from(commentElements).map(element => {
+            // 從 HTML 中提取資料，並移除標籤文字
+            const studentInfo = element.querySelector('p:nth-child(2)').textContent.replace('學生：', '');
+            const studentId = element.querySelector('p:nth-child(3)').textContent.replace('學號：', '');
+            const teacherComment = element.querySelector('p:nth-child(4)').textContent.replace('導師評語：', '');
+            const textComment = element.querySelector('p:nth-child(5)').textContent.replace('文字描述評語：', '');
+            const level = element.querySelector('p:nth-child(6)').textContent.replace('日常生活表現：', '');
+
+            // 解析學生資訊
+            const studentMatch = studentInfo.match(/(\d+)\s*-\s*(.+)$/);
+            if (!studentMatch) return null;
+
+            return {
+                seatNo: studentMatch[1],
+                name: studentMatch[2],
+                studentId: studentId,
+                teacherComment: teacherComment,
+                textComment: textComment,
+                level: level
+            };
+        }).filter(item => item !== null);
+ 
+        // 按座號排序
+        comments.sort((a, b) => Number(a.seatNo) - Number(b.seatNo));
+        
+        // 生成 CSV 內容
+        comments.forEach(comment => {
+            const rowData = [
+                window.classCode,                              // 班級代碼
+                String(comment.seatNo).padStart(2, '0'), // 座號
+                comment.studentId,                     // 學號
+                comment.name,                          // 姓名
+                comment.textComment,                   // 文字描述評語
+                comment.level,                         // 日常生活表現
+                '',                                    // 校內外特殊表現（空白）
+                comment.teacherComment                 // 導師評語
+            ];
+
+            // 處理 CSV 格式
+            const formattedRow = rowData.map(field => {
+                const stringField = String(field || '');
+                if (stringField.includes(',') || stringField.includes('"')) {
+                    return `"${stringField.replace(/"/g, '""')}"`;
+                }
+                return stringField;
+            });
+
+            csvContent += formattedRow.join(',') + '\n';
+        });
+
+        // 下載 CSV 檔案
+        const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(blob);
+        
+        link.setAttribute('href', url);
+        link.setAttribute('download', `評語紀錄_${new Date().toLocaleDateString()}.csv`);
+        link.style.visibility = 'hidden';
+        
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+
+    } catch (error) {
+        console.error('下載處理失敗:', error);
+        alert('下載失敗：' + error.message);
+    }
+}
+                // 修改保存評語功能
+        function saveAllComments() {
+            if (!window.commentsList || window.commentsList.length === 0) {
+                alert('沒有評語可以保存');
+                return;
+            }
+            
+            console.log('Saving comments:', window.commentsList);
+            
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (result.success) {
+                        alert(`成功保存 ${result.savedComments} 筆評語`);
+                    } else {
+                        alert('保存失敗：' + (result.error || '未知錯誤'));
+                    }
+                })
+                .withFailureHandler(function(error) {
+                    console.error('Save failed:', error);
+                    alert('保存評語時發生錯誤：' + error);
+                })
+                .saveComments(window.commentsList);
+        }
+    </script>
+</body>
+</html> 
